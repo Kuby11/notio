@@ -74,6 +74,32 @@ describe('LoginForm', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it('returns to the requested database view after password sign-in', async () => {
+    const user = userEvent.setup();
+    const destination = '/workspaces/w/databases/d?view=board';
+    renderWithProviders(<LoginForm returnTo={destination} />, gatewayStub());
+
+    await user.type(screen.getByLabelText('Email'), 'user@notio.dev');
+    await user.type(screen.getByLabelText('Password'), 'correct-horse-battery');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith(destination));
+  });
+
+  it('passes the requested destination to OAuth', async () => {
+    const user = userEvent.setup();
+    const destination = '/workspaces/w/page?mode=preview';
+    const signInWithProvider = vi.fn<(provider: string, callbackUrl?: string) => Promise<void>>(
+      async () => undefined,
+    );
+    const gateway = gatewayStub({ signInWithProvider });
+    renderWithProviders(<LoginForm returnTo={destination} />, gateway);
+
+    await user.click(screen.getByRole('button', { name: /google/i }));
+
+    await waitFor(() => expect(signInWithProvider).toHaveBeenCalledWith('google', destination));
+  });
+
   it('stays keyboard accessible: field labels are bound to the inputs', async () => {
     renderWithProviders(<LoginForm />, gatewayStub());
 

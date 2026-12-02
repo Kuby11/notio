@@ -127,9 +127,9 @@ export function createFakeDatabaseRepository(): DatabaseRepository {
           ...current,
           title: input.title !== undefined ? input.title : current.title,
           properties:
-            input.properties !== undefined
-              ? { ...current.properties, ...input.properties }
-              : current.properties,
+            input.propertyPatch === undefined
+              ? (input.properties ?? current.properties)
+              : { ...current.properties, ...input.propertyPatch },
           isTrashed: input.isTrashed !== undefined ? input.isTrashed : current.isTrashed,
           updatedAt: new Date().toISOString(),
         };

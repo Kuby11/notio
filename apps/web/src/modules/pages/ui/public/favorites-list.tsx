@@ -1,25 +1,24 @@
 'use client';
 
 import { Star } from 'lucide-react';
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { toast } from '@/shared/ui/toast';
 import { usePages } from '../../hooks/use-pages';
+import { useUpdatePage } from '../../hooks/use-update-page';
 import { PageTreeStatus } from '../private/page-tree-status';
 
 interface FavoritesListProps {
   workspaceId: string;
+  onNavigate?: () => void;
 }
 
-/**
- * Favorite pages across the entire workspace.
- *
- * The component only displays a flat list: data and un-favoriting
- * come from the facade hook `usePages` with `scope: 'favorites'`. Nesting
- * is not needed here — favorites intentionally do not repeat the tree.
- */
-export function FavoritesList({ workspaceId }: FavoritesListProps) {
+export function FavoritesList({ workspaceId, onNavigate }: FavoritesListProps) {
   const t = useTranslations('pages.favorites');
   const tCommon = useTranslations('common');
-  const { favorites, toggleFavorite } = usePages(workspaceId, null, 'favorites');
+  const tSidebar = useTranslations('sidebar');
+  const favorites = usePages(workspaceId, 'favorites');
+  const updatePage = useUpdatePage();
 
   if (favorites.isPending) {
     return <PageTreeStatus>{t('favoritesLoading')}</PageTreeStatus>;
@@ -42,17 +41,23 @@ export function FavoritesList({ workspaceId }: FavoritesListProps) {
 
         return (
           <li key={page.id} className="flex items-center gap-2">
-            <a
+            <Link
               href={`/workspaces/${workspaceId}/${page.id}`}
+              onClick={onNavigate}
               className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
             >
               <span aria-hidden="true">{page.icon ?? '📄'}</span>
               <span className="truncate">{title}</span>
-            </a>
+            </Link>
             <button
               type="button"
-              onClick={() => toggleFavorite.mutate({ id: page.id, workspaceId, isFavorite: false })}
-              disabled={toggleFavorite.isPending}
+              onClick={() =>
+                updatePage.mutate(
+                  { id: page.id, workspaceId, patch: { isFavorite: false } },
+                  { onError: () => toast(tSidebar('pageActionFailed')) },
+                )
+              }
+              disabled={updatePage.isPending}
               aria-label={t('favoritesRemoveFrom', { title })}
               className="rounded p-1.5 text-amber-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
             >

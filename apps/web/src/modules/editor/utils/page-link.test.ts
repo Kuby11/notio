@@ -1,7 +1,6 @@
 import type { Page } from '@notio/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  collectWorkspacePages,
   pageBreadcrumbChain,
   pageLinkBridge,
   setPageLinkBridge,
@@ -39,8 +38,6 @@ function fakePort(pages: Page[]): PagesPortLike {
 
       return found;
     },
-    listChildren: async (_workspaceId, parentId) =>
-      pages.filter((item) => item.parentId === parentId),
   };
 }
 
@@ -75,43 +72,6 @@ describe('page link bridge', () => {
 
     pageLinkBridge(first).navigate('/x');
     expect(navigate).toHaveBeenCalledWith('/x');
-  });
-});
-
-describe('collectWorkspacePages', () => {
-  it('walks roots and children in tree order', async () => {
-    const pages = [
-      page('root-1', null, true),
-      page('child-1', 'root-1', true),
-      page('grandchild', 'child-1'),
-      page('root-2', null),
-    ];
-
-    await expect(collectWorkspacePages(fakePort(pages), 'ws-1')).resolves.toEqual([
-      pages[0],
-      pages[1],
-      pages[2],
-      pages[3],
-    ]);
-  });
-
-  it('stops at the depth limit', async () => {
-    const pages = Array.from({ length: 7 }, (_, index) =>
-      page(`p${index}`, index === 0 ? null : `p${index - 1}`, index < 6),
-    );
-
-    const collected = await collectWorkspacePages(fakePort(pages), 'ws-1');
-
-    expect(collected.map((item) => item.id)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4']);
-  });
-
-  it('returns an empty list for an empty workspace', async () => {
-    await expect(
-      collectWorkspacePages(
-        { getPage: async () => page('x', null), listChildren: async () => [] },
-        'ws-1',
-      ),
-    ).resolves.toEqual([]);
   });
 });
 

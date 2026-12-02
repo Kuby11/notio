@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import userEvent from '@testing-library/user-event';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block, BlockContent } from '@notio/contracts';
 import { gatewayStub, renderWithProviders } from '../../../../../test/auth-fixture';
@@ -52,11 +52,28 @@ function block(id: string, position: string, content: BlockContent): Block {
   };
 }
 
-function mockBlockResponse(blocks: Block[]) {
+function mockBlockResponse(blocks: Block[], isLocked = false) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => {
-      return new Response(JSON.stringify({ items: blocks, nextCursor: null }), {
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const payload =
+        new URL(url).pathname === `/api/pages/${PAGE_ID}`
+          ? {
+              id: PAGE_ID,
+              workspaceId: WORKSPACE_ID,
+              parentId: null,
+              title: 'Page title',
+              position: 'a0',
+              isFavorite: false,
+              isTrashed: false,
+              isLocked,
+              createdBy: WORKSPACE_ID,
+              createdAt: NOW,
+              updatedAt: NOW,
+            }
+          : { items: blocks, nextCursor: null };
+      return new Response(JSON.stringify(payload), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
@@ -73,7 +90,7 @@ const BLOCKS: Block[] = [
   block(CODE_ID, 'a5', { type: 'code', language: 'ts', content: 'const x = 1;' }),
   block(DIVIDER_ID, 'a6', { type: 'divider' }),
   block(IMAGE_ID, 'a7', { type: 'image', fileId: FILE_ID, url: null, caption: 'Caption' }),
-  block(TOGGLE_ID, 'a8', { type: 'toggle', content: 'Toggle' }),
+  block(TOGGLE_ID, 'a8', { type: 'toggle', content: 'Toggle', open: false }),
   block(TABLE_ID, 'a9', {
     type: 'table',
     headerRow: true,
@@ -97,10 +114,37 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
 });
 
 describe('Editor', () => {
+  it('keeps image captions and equations read-only on a locked page', async () => {
+    const gateway = gatewayStub();
+    gateway.accessToken.mockResolvedValue('jwt');
+    mockBlockResponse(
+      [
+        block(IMAGE_ID, 'a0', { type: 'image', fileId: FILE_ID, url: null, caption: 'Caption' }),
+        block(CODE_ID, 'a1', { type: 'equation', expression: 'x' }),
+      ],
+      true,
+    );
+
+    const { container } = renderWithProviders(
+      <Editor pageId={PAGE_ID} workspaceId={WORKSPACE_ID} />,
+      gateway,
+    );
+
+    expect(await screen.findByDisplayValue('Caption')).toHaveAttribute('readonly');
+    const equation = container.querySelector('.notio-equation');
+    expect(equation).not.toHaveAttribute('role', 'button');
+    if (equation) {
+      fireEvent.click(equation);
+    }
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(container.querySelector('.tiptap')).toHaveAttribute('contenteditable', 'false');
+  });
+
   it('hydrates blocks into Tiptap and renders them by type', async () => {
     const gateway = gatewayStub();
     gateway.accessToken.mockResolvedValue('jwt');
@@ -408,12 +452,14 @@ describe('Editor', () => {
 
       const menu = await screen.findByRole('listbox', { name: 'Insert block' });
 
-      // fireEvent avoids the editor’s global mousemove bridge, which dispatches
-      // a MouseEvent that jsdom cannot construct after the menu closes.
+      // Activate the command without relying on layout in jsdom.
       fireEvent.click(within(menu).getByRole('option', { name: /Line chart/ }));
 
-      // The chart view is selected by viewId on the new database block.
-      expect(await screen.findByRole('button', { name: 'Chart type' })).toBeInTheDocument();
+      const panel = await screen.findByRole('tabpanel', { name: 'Chart' }, { timeout: 6_000 });
+      expect(screen.getByRole('tab', { name: 'Chart', selected: true })).toHaveAttribute(
+        'aria-controls',
+        panel.id,
+      );
       expect(document.querySelector('[data-block-type="database"]')).not.toBeNull();
     } finally {
       document.elementFromPoint = originalElementFromPoint;

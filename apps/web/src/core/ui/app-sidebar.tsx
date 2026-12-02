@@ -3,10 +3,16 @@
 import { PanelLeftClose, Search, Star, Trash2 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type Ref } from 'react';
 import { cn } from 'cn';
 import { DatabasesTree, useWorkspaceDatabases } from '@/modules/databases';
-import { FavoritesList, PageTree, SearchDialog, TrashList, usePages } from '@/modules/pages';
+import {
+  FavoritesList,
+  PageTree,
+  SearchDialog,
+  TrashList,
+  usePageTreeExpansion,
+} from '@/modules/pages';
 import {
   Dialog,
   DialogContent,
@@ -22,6 +28,8 @@ import { ProfileMenu } from './profile-menu';
 
 interface AppSidebarProps {
   workspaceId: string;
+  collapseButtonRef?: Ref<HTMLButtonElement>;
+  onCollapse?: () => void;
 }
 
 type SidebarPanel = 'favorites' | 'trash';
@@ -38,21 +46,10 @@ const TOOLTIP_KBD_CLASS = 'rounded-sm bg-background/15 px-1.5 py-0.5 font-mono t
  * creation, library, settings, sign out), the search input, the icon rows and
  * the "Private" section with the page tree, favorites and trash.
  *
- * Collapse lives here rather than in `AppLayout`: the layout remounts on
- * every navigation, while the sidebar store keeps the state. The toggle sits
- * on its own row at the top right edge of the panel; when collapsed the panel
- * shrinks to zero width and the reopen control appears in the shell
- * (`SidebarOpenButton` in `AppLayout`), so every page has it. The markup stays
- * mounted while collapsed (clipped, `inert` and `aria-hidden`) so the tree
- * keeps its expansion state and the Ctrl+K search keeps working with the panel
- * closed.
- *
- * The component lives in `core` because it assembles several modules.
- * It must not live in `shared/ui`: shared may not import modules.
- * All data access goes through the modules' facade hooks; the component keeps
- * only UI state (which panel is open).
+ * The sidebar stays mounted when collapsed so navigation state and the search
+ * shortcut stay available. Inert keeps the collapsed controls out of the tab order.
  */
-export function AppSidebar({ workspaceId }: AppSidebarProps) {
+export function AppSidebar({ workspaceId, collapseButtonRef, onCollapse }: AppSidebarProps) {
   const t = useTranslations('sidebar');
   const tPages = useTranslations('pages');
   const pathname = usePathname();
@@ -64,7 +61,7 @@ export function AppSidebar({ workspaceId }: AppSidebarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const workspaceDatabases = useWorkspaceDatabases(workspaceId);
-  const { setExpanded } = usePages(workspaceId, null, 'tree', { enabled: false });
+  const { setExpanded } = usePageTreeExpansion(workspaceId);
 
   // Opening a page or a database should reveal its database rows without an
   // extra click. The effect runs only when the route or the branch data changes,
@@ -74,15 +71,11 @@ export function AppSidebar({ workspaceId }: AppSidebarProps) {
     const activeDatabase = workspaceDatabases.items.find(
       (database) => pathname === `/workspaces/${workspaceId}/databases/${database.id}`,
     );
-    const activePageId = pathname.startsWith(pagePrefix)
-      ? pathname.slice(pagePrefix.length).split('/')[0]
-      : null;
-    const branchId =
-      activeDatabase?.parentId ??
-      (activePageId && !activePageId.startsWith('databases') ? activePageId : null);
+    const pageSegment = pathname.startsWith(pagePrefix) ? pathname.slice(pagePrefix.length) : '';
+    const branchId = activeDatabase?.parentId ?? (pageSegment.includes('/') ? null : pageSegment);
 
     if (branchId && workspaceDatabases.items.some((database) => database.parentId === branchId)) {
-      setExpanded(branchId, true);
+      setExpanded(workspaceId, branchId, true);
     }
   }, [pathname, workspaceDatabases.items, setExpanded, workspaceId]);
 
@@ -152,12 +145,15 @@ export function AppSidebar({ workspaceId }: AppSidebarProps) {
               <TooltipTrigger
                 render={
                   <Button
+                    type="button"
+                    ref={collapseButtonRef}
                     variant="ghost"
                     size="icon-sm"
                     onClick={(event) => {
                       // Drop focus before the panel becomes inert: an
                       // aria-hidden ancestor may not keep the focused element.
                       event.currentTarget.blur();
+                      onCollapse?.();
                       closeSidebar();
                     }}
                     aria-controls={SIDEBAR_ID}
@@ -241,7 +237,7 @@ export function AppSidebar({ workspaceId }: AppSidebarProps) {
                 </DialogHeader>
                 <div className="max-h-[60vh] overflow-y-auto">
                   {panel === 'favorites' ? (
-                    <FavoritesList workspaceId={workspaceId} />
+                    <FavoritesList workspaceId={workspaceId} onNavigate={() => setPanel(null)} />
                   ) : (
                     <TrashList workspaceId={workspaceId} />
                   )}

@@ -5,7 +5,6 @@ import type {
   DatabaseProperty,
   DatabaseRow,
   DatabaseView,
-  DatabaseViewType,
   UpdateViewInput,
 } from '@notio/contracts';
 import { Check, ChevronDown, SlidersHorizontal } from 'lucide-react';
@@ -26,6 +25,7 @@ import {
   type PieLabelRenderProps,
 } from 'recharts';
 import { Button } from '@/shared/ui/button';
+import { toast } from '@/shared/ui/toast';
 import {
   ChartContainer,
   ChartTooltip,
@@ -143,8 +143,7 @@ export interface ChartViewProps {
   rows: DatabaseRow[];
   view: DatabaseView;
   databaseTitle: string;
-  onChangeType: (type: DatabaseViewType) => void;
-  onUpdateView: (input: UpdateViewInput) => void;
+  onSaveView: (input: UpdateViewInput) => Promise<unknown>;
 }
 
 /**
@@ -154,14 +153,7 @@ export interface ChartViewProps {
  * selector in the header can switch horizontal/vertical/donut/line/number
  * without losing the view settings.
  */
-export function ChartView({
-  properties,
-  rows,
-  view,
-  databaseTitle,
-  onChangeType,
-  onUpdateView,
-}: ChartViewProps) {
+export function ChartView({ properties, rows, view, databaseTitle, onSaveView }: ChartViewProps) {
   const t = useTranslations('databases.views');
   const tChart = useTranslations('databases.chart');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -471,9 +463,12 @@ export function ChartView({
                   <DropdownMenuItem
                     key={type}
                     className="text-xs"
-                    onClick={() => {
-                      if (type !== chartType) {
-                        onChangeType(type);
+                    onClick={async () => {
+                      if (type === chartType) return;
+                      try {
+                        await onSaveView({ type });
+                      } catch {
+                        toast(tChart('saveFailed'));
                       }
                     }}
                   >
@@ -511,8 +506,7 @@ export function ChartView({
         properties={properties}
         view={view}
         databaseTitle={databaseTitle}
-        onChangeType={onChangeType}
-        onUpdateView={onUpdateView}
+        onSaveView={onSaveView}
       />
     </div>
   );

@@ -1,14 +1,16 @@
 import { z } from 'zod';
+import { BlockContentSchema } from './block';
 import { IdSchema, IsoDateTimeSchema, PositionSchema } from './ids';
 
 export const PageIconSchema = z.string().min(1).max(64);
+export const PAGE_TITLE_MAX_LENGTH = 500;
 
 export const PageSchema = z.object({
   id: IdSchema,
   workspaceId: IdSchema,
   /** null — the page sits at the root of the workspace. */
   parentId: IdSchema.nullable(),
-  title: z.string().max(500),
+  title: z.string().max(PAGE_TITLE_MAX_LENGTH),
   icon: PageIconSchema.optional(),
   coverFileId: IdSchema.optional(),
   position: PositionSchema,
@@ -38,10 +40,16 @@ export type Page = z.infer<typeof PageSchema>;
 export const CreatePageInputSchema = z.strictObject({
   workspaceId: IdSchema,
   parentId: IdSchema.nullable().default(null),
-  title: z.string().max(500).default(''),
+  title: z.string().max(PAGE_TITLE_MAX_LENGTH).default(''),
   icon: PageIconSchema.optional(),
   /** Insert right after the specified sibling page. */
   afterPageId: IdSchema.optional(),
+  document: z
+    .strictObject({
+      requestId: z.union([IdSchema, z.literal('workspace-welcome')]),
+      blocks: z.array(BlockContentSchema).min(1),
+    })
+    .optional(),
 });
 export type CreatePageInput = z.infer<typeof CreatePageInputSchema>;
 
@@ -51,15 +59,20 @@ export type CreatePageInput = z.infer<typeof CreatePageInputSchema>;
  */
 export const UpdatePageInputSchema = z
   .strictObject({
-    title: z.string().max(500).optional(),
+    title: z.string().max(PAGE_TITLE_MAX_LENGTH).optional(),
+    expectedTitle: z.string().max(PAGE_TITLE_MAX_LENGTH).optional(),
     icon: PageIconSchema.nullable().optional(),
     coverFileId: IdSchema.nullable().optional(),
     isFavorite: z.boolean().optional(),
     isTrashed: z.boolean().optional(),
     isLocked: z.boolean().optional(),
   })
-  .refine((value) => Object.keys(value).length > 0, {
+  .refine((value) => Object.keys(value).some((key) => key !== 'expectedTitle'), {
     message: 'At least one editable field is required',
+  })
+  .refine(({ expectedTitle, title }) => expectedTitle === undefined || title !== undefined, {
+    path: ['expectedTitle'],
+    message: 'A title comparison must include the new title',
   });
 export type UpdatePageInput = z.infer<typeof UpdatePageInputSchema>;
 

@@ -5,6 +5,7 @@ import {
   CreatePageInputSchema,
   IdSchema,
   INTERNAL_HEADERS,
+  IsoDateTimeSchema,
   MoveBlockInputSchema,
   MovePageInputSchema,
   PageAllQuerySchema,
@@ -183,7 +184,11 @@ export function createPageRoutes(createService: PageServiceFactory): Hono<AppEnv
 
   routes.delete('/blocks/:id', async (c) => {
     const id = parseOrThrow(IdSchema, c.req.param('id'));
-    await createBlockService(c.env).deleteBlock(id);
+    const expectedUpdatedAt = parseOrThrow(
+      IsoDateTimeSchema.optional(),
+      c.req.query('expectedUpdatedAt'),
+    );
+    await createBlockService(c.env).deleteBlock(id, expectedUpdatedAt);
 
     return c.body(null, 204);
   });
@@ -192,7 +197,11 @@ export function createPageRoutes(createService: PageServiceFactory): Hono<AppEnv
     const id = parseOrThrow(IdSchema, c.req.param('id'));
     const input = parseOrThrow(MoveBlockInputSchema, await readJsonBody(c.req.raw));
 
-    const block = await createBlockService(c.env).moveBlock(id, input.afterBlockId);
+    const block = await createBlockService(c.env).moveBlock(
+      id,
+      input.afterBlockId,
+      input.expectedUpdatedAt,
+    );
 
     return c.json(BlockSchema.parse(block), 200);
   });

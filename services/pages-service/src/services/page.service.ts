@@ -10,7 +10,8 @@ import type {
   UpdatePageInput,
 } from '@notio/contracts';
 import { IdSchema, newId } from '@notio/contracts';
-import { generateKeyBetween } from 'fractional-indexing';
+import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
+import type { NewPageRow } from '../db/schema';
 import type { Bindings } from '../env';
 import { ConflictError, ForbiddenError, NotFoundError } from '../errors';
 import { BlockRepository } from '../repositories/block.repository';
@@ -22,6 +23,17 @@ export type Clock = () => Date;
 export interface PageListResult {
   items: Page[];
   nextCursor: string | null;
+}
+
+/** Keeps retries scoped to the authenticated creator and workspace. */
+async function documentPageId(workspaceId: string, actorId: string, requestId: string) {
+  const key = JSON.stringify(['initial-page-document', workspaceId, actorId, requestId]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  const bytes = new Uint8Array(digest).slice(0, 16);
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /**
@@ -42,6 +54,21 @@ export class PageService {
   }
 
   async createPage(input: CreatePageInput, actorId: string): Promise<Page> {
+    const id = input.document
+      ? await documentPageId(input.workspaceId, actorId, input.document.requestId)
+      : newId();
+    const findExistingDocument = async () => {
+      const existing = await this.pages.findById(id);
+      return existing?.workspaceId === input.workspaceId && existing.createdBy === actorId
+        ? existing
+        : null;
+    };
+
+    if (input.document) {
+      const existing = await findExistingDocument();
+      if (existing) return existing;
+    }
+
     await this.assertParentIsUsable(input.workspaceId, input.parentId);
 
     const bounds = await this.pages.findPositionBounds(
@@ -51,8 +78,8 @@ export class PageService {
     );
     const now = this.now();
 
-    return this.pages.create({
-      id: newId(),
+    const page: NewPageRow = {
+      id,
       workspaceId: input.workspaceId,
       parentId: input.parentId,
       title: input.title,
@@ -64,7 +91,32 @@ export class PageService {
       createdBy: actorId,
       createdAt: now,
       updatedAt: now,
-    });
+    };
+
+    if (!input.document) {
+      return this.pages.create(page);
+    }
+
+    const positions = generateNKeysBetween(null, null, input.document.blocks.length);
+    const blocks = input.document.blocks.map((content, index) => ({
+      id: newId(),
+      pageId: id,
+      position: positions[index]!,
+      type: content.type,
+      content,
+      updatedBy: actorId,
+      createdAt: now,
+      updatedAt: now,
+    }));
+
+    try {
+      return await this.pages.createWithBlocks(page, blocks);
+    } catch (error) {
+      // Another request with the same key may have committed before this batch.
+      const existing = await findExistingDocument();
+      if (existing) return existing;
+      throw error;
+    }
   }
 
   /**
@@ -190,6 +242,9 @@ export class PageService {
     const updated = await this.pages.updateById(id, patch, this.now());
 
     if (!updated) {
+      if (patch.expectedTitle !== undefined) {
+        throw new ConflictError('The page title changed or the page is no longer editable');
+      }
       throw new NotFoundError('Page not found');
     }
 

@@ -11,6 +11,7 @@ import {
 } from '../types/dto';
 import { isAuthError } from '../types/errors';
 import { authErrorFromPayload, authErrorFromStatus, networkError } from '../utils/error-mapper';
+import { loginDestination } from '../utils/login-destination';
 
 /**
  * Authentication adapter over the Better Auth client.
@@ -90,8 +91,8 @@ export function createBetterAuthGateway(options: AuthGatewayOptions): AuthGatewa
     },
 
     async signInWithProvider(provider: 'google' | 'github', callbackUrl = '/'): Promise<void> {
-      const origin = window.location.origin;
-      const absolute = (path: string) => `${origin}${path.startsWith('/') ? path : `/${path}`}`;
+      const errorCallback = new URL(window.location.href);
+      errorCallback.searchParams.delete('error');
 
       try {
         const result = await client.signIn.social({
@@ -99,11 +100,11 @@ export function createBetterAuthGateway(options: AuthGatewayOptions): AuthGatewa
           // Absolute frontend address: otherwise Better Auth resolves
           // callbackURL relative to its own baseURL (the gateway) and after
           // sign-in the user lands on the gateway root instead of the app.
-          callbackURL: absolute(callbackUrl),
+          callbackURL: `${errorCallback.origin}${loginDestination(callbackUrl)}`,
           // A denied consent, an expired state or a provider error must come
           // back to the page the user started from (with ?error=<code>): the
           // gateway's own error page has no UI to return to the app.
-          errorCallbackURL: `${origin}${window.location.pathname}`,
+          errorCallbackURL: errorCallback.href,
         });
 
         if (result.error !== null) {

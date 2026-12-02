@@ -1,14 +1,14 @@
 'use client';
 
-import type { BlockContent } from '@notio/contracts';
+import { newId, type BlockContent } from '@notio/contracts';
 import { FileUp } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { importTitleFrom, parseMarkdownToBlocks, useBlockCreator } from '@/modules/editor';
+import { importTitleFrom, parseMarkdownToBlocks } from '@/modules/editor';
 import { formatNumber } from '@/core/preferences/preferences';
 import { usePreferences } from '@/core/preferences/preferences.store';
-import { usePages } from '@/modules/pages';
+import { useCreatePage } from '@/modules/pages';
 import { useWorkspaces } from '@/modules/workspaces';
 import { Button } from '@/shared/ui/button';
 import { toast } from '@/shared/ui/toast';
@@ -16,16 +16,15 @@ import { SettingsGroup, SettingsRow, SettingsSelect } from './settings-layout';
 
 /** State of the parsed file: name, title of the future page and its blocks. */
 interface ParsedImport {
+  requestId: string;
   filename: string;
   title: string;
   blocks: BlockContent[];
 }
 
 /**
- * Import: a Markdown file becomes a new page in the chosen workspace. The
- * file is parsed locally (block count preview), then the page and the blocks
- * are created in order — the service appends them to the end, so sequential
- * creation preserves the order.
+ * Parse Markdown locally so the user can preview the title and block count.
+ * The service creates the page and ordered blocks together.
  */
 export function ImportSection() {
   const t = useTranslations('settings.import');
@@ -35,14 +34,11 @@ export function ImportSection() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ParsedImport | null>(null);
-  const [busy, setBusy] = useState(false);
+  const createPage = useCreatePage();
+  const busy = createPage.isPending;
 
   const workspaces = list.data ?? [];
   const targetWorkspaceId = workspaceId ?? workspaces[0]?.id ?? null;
-  // The hook requires a workspaceId before one is picked: child queries are
-  // disabled, only the createPage mutation is needed.
-  const { createPage } = usePages(targetWorkspaceId ?? '', null, 'tree', { enabled: false });
-  const createBlock = useBlockCreator();
 
   async function readFile(file: File): Promise<void> {
     if (file.size > 5 * 1024 * 1024) {
@@ -59,6 +55,7 @@ export function ImportSection() {
     }
 
     setParsed({
+      requestId: newId(),
       filename: file.name,
       title: importTitleFrom(blocks, file.name, t('fallbackTitle')),
       blocks,
@@ -70,26 +67,18 @@ export function ImportSection() {
       return;
     }
 
-    setBusy(true);
-
     try {
       const page = await createPage.mutateAsync({
         workspaceId: targetWorkspaceId,
         parentId: null,
         title: parsed.title,
+        document: { requestId: parsed.requestId, blocks: parsed.blocks },
       });
-
-      // Order matters: blocks are created sequentially and the service appends them.
-      for (const block of parsed.blocks) {
-        await createBlock.mutateAsync({ pageId: page.id, content: block });
-      }
 
       toast(t('success', { count: parsed.blocks.length }), 'success');
       router.push(`/workspaces/${targetWorkspaceId}/${page.id}`);
     } catch {
       toast(t('failed'));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -148,7 +137,7 @@ export function ImportSection() {
           <Button
             variant="outline"
             onClick={() => fileInputRef.current?.click()}
-            disabled={workspaces.length === 0}
+            disabled={workspaces.length === 0 || busy}
           >
             <FileUp data-icon="inline-start" aria-hidden="true" />
             {t('chooseFile')}

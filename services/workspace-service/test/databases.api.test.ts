@@ -128,6 +128,59 @@ describe('database update', () => {
 });
 
 describe('database rows', () => {
+  it('applies concurrent cell patches and still accepts full property replacement', async () => {
+    const userId = OWNER();
+    const workspace = await createWorkspace(userId);
+    const database = await createDatabase(userId, workspace.id);
+    const rowsPath = `/databases/${database.id}/rows`;
+    const created = await jsonOf<RowBody>(
+      await call(rowsPath, {
+        body: {
+          databaseId: database.id,
+          properties: {
+            note: 'first',
+            flag: false,
+            due: { start: '2026-12-01', end: '2026-12-02' },
+            tags: ['alpha'],
+          },
+        },
+        userId,
+      }),
+    );
+    const rowPath = `/database-rows/${created.id}`;
+    const patches = await Promise.all([
+      call(rowPath, {
+        method: 'PATCH',
+        body: { propertyPatch: { note: null, due: { start: '2026-12-03' } } },
+        userId,
+      }),
+      call(rowPath, {
+        method: 'PATCH',
+        body: { propertyPatch: { flag: true, 'custom.column': 42 } },
+        userId,
+      }),
+    ]);
+    expect(patches.map(({ status }) => status)).toEqual([200, 200]);
+
+    const [row] = await jsonOf<RowBody[]>(await call(rowsPath, { userId }));
+    expect(row?.properties).toEqual({
+      note: null,
+      flag: true,
+      due: { start: '2026-12-03' },
+      tags: ['alpha'],
+      'custom.column': 42,
+    });
+
+    const replacement = await jsonOf<RowBody>(
+      await call(rowPath, {
+        method: 'PATCH',
+        body: { properties: { note: 'replacement' } },
+        userId,
+      }),
+    );
+    expect(replacement.properties).toEqual({ note: 'replacement' });
+  });
+
   it('creates, updates and deletes a row', async () => {
     const userId = OWNER();
     const workspace = await createWorkspace(userId);

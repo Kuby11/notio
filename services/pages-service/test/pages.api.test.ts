@@ -103,6 +103,46 @@ describe('POST /pages', () => {
     expect(await problemOf(response)).toMatchObject({ code: 'FORBIDDEN' });
   });
 
+  it('atomically creates ordered blocks and reuses the result across retries', async () => {
+    const blocks = Array.from({ length: 15 }, (_, index) => ({
+      type: 'paragraph',
+      content: `Block ${index}`,
+    }));
+    const input = {
+      workspaceId,
+      title: 'Imported page',
+      document: { requestId: crypto.randomUUID(), blocks },
+    };
+
+    const responses = await Promise.all([api().createPage(input), api().createPage(input)]);
+    expect(responses.map((response) => response.status)).toEqual([201, 201]);
+    const { id } = (await responses[0]!.json()) as { id: string };
+    const replay = await responses[1]!.json();
+    expect(replay).toMatchObject({ id });
+
+    const pages = await api().listPages(`workspaceId=${workspaceId}`);
+    expect(await pages.json()).toMatchObject({ items: [{ id }] });
+    const document = await send(`/pages/${id}/blocks`, {});
+    const result = (await document.json()) as { items: { content: unknown }[] };
+    expect(result.items.map((item) => item.content)).toEqual(blocks);
+  });
+
+  it('preserves the first title edit when a second edit uses the same original title', async () => {
+    const { id } = await createPage({ workspaceId, title: 'Original' });
+    const query = `workspaceId=${workspaceId}`;
+
+    const edits = await Promise.all(
+      ['First edit', 'Second edit'].map((title) =>
+        api().patchPage(id, query, { title, expectedTitle: 'Original' }),
+      ),
+    );
+
+    expect(edits.map((response) => response.status).toSorted()).toEqual([200, 409]);
+    const saved = await edits.find((response) => response.ok)!.json();
+    const current = await api().getPage(id, query);
+    expect(await current.json()).toEqual(saved);
+  });
+
   it('rejects a body that fails Zod with a list of fields', async () => {
     const response = await api().createPage({ workspaceId: 'not-a-uuid', title: 'x'.repeat(501) });
 

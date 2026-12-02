@@ -123,8 +123,7 @@ describe('LibraryView', () => {
     expect(within(table).getAllByText('Project').length).toBeGreaterThan(0);
     expect(within(table).getByText('Anna')).toBeInTheDocument();
     expect(within(table).getByText('Boris')).toBeInTheDocument();
-    // The root page has no parent: its source is "private".
-    expect(within(table).getByText('Private')).toBeInTheDocument();
+    expect(within(table).getByText('Workspace root')).toBeInTheDocument();
   });
 
   it('collapses a branch via the chevron', async () => {
@@ -147,6 +146,23 @@ describe('LibraryView', () => {
 
     expect(screen.getByText('Project')).toBeInTheDocument();
     expect(screen.queryByText('Notes')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Collapse “Project”' })).not.toBeInTheDocument();
+  });
+
+  it('uses creator filters for my pages and pages created by others', async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    const table = await screen.findByRole('table', { name: 'Pages in this workspace' });
+    await within(table).findByRole('link', { name: 'Notes' });
+
+    await user.click(screen.getByRole('button', { name: 'My pages' }));
+    expect(within(table).getByRole('link', { name: /Project/ })).toBeVisible();
+    expect(within(table).queryByRole('link', { name: 'Notes' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Created by others' }));
+    expect(within(table).getByRole('link', { name: 'Notes' })).toBeVisible();
+    // The parent still appears in Notes' source cell although its row is filtered out.
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
   });
 
   it('searches by title', async () => {

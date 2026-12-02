@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { Tabs } from '@base-ui/react/tabs';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { DatabaseView, DatabaseViewType } from '@notio/contracts';
+import { useState } from 'react';
 import { renderWithIntl } from '../../../../../test/auth-fixture';
 import { ViewTabs } from './view-tabs';
 
@@ -37,7 +39,28 @@ function renderTabs(overrides: Partial<React.ComponentProps<typeof ViewTabs>> = 
     ...overrides,
   };
 
-  renderWithIntl(<ViewTabs {...props} />);
+  function TestTabs() {
+    const [activeViewId, setActiveViewId] = useState(props.activeViewId);
+    return (
+      <Tabs.Root
+        value={activeViewId}
+        onValueChange={(id) => {
+          setActiveViewId(id);
+          props.onSelectView(id);
+        }}
+      >
+        <ViewTabs {...props} activeViewId={activeViewId} />
+        <Tabs.Panel value={TABLE.id} keepMounted>
+          Table panel
+        </Tabs.Panel>
+        <Tabs.Panel value={CHART.id} keepMounted>
+          Chart panel
+        </Tabs.Panel>
+      </Tabs.Root>
+    );
+  }
+
+  renderWithIntl(<TestTabs />);
 
   return props;
 }
@@ -87,11 +110,31 @@ describe('ViewTabs', () => {
     expect(screen.queryByRole('menuitem', { name: 'Rename view' })).not.toBeInTheDocument();
   });
 
+  it('activates tabs from the keyboard and leaves actions outside the tablist', async () => {
+    const user = userEvent.setup();
+    renderTabs();
+    const table = screen.getByRole('tab', { name: 'Table' });
+    const chart = screen.getByRole('tab', { name: 'Chart' });
+    table.focus();
+
+    await user.keyboard('{ArrowRight}');
+    expect(chart).toHaveFocus();
+    expect(table).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{Enter}');
+    expect(chart).toHaveAttribute('aria-selected', 'true');
+    const panel = screen.getByRole('tabpanel', { name: 'Chart' });
+    expect(chart).toHaveAttribute('aria-controls', panel.id);
+    expect(panel).toHaveTextContent('Chart panel');
+    expect(screen.queryByRole('menuitem', { name: 'Rename view' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('tablist')).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions for Chart' })).toBeInTheDocument();
+  });
+
   it('renames a view from the tab menu', async () => {
     const user = userEvent.setup();
     const props = renderTabs();
 
-    await user.click(screen.getByRole('tab', { name: /Table/ }));
+    await user.click(screen.getByRole('button', { name: 'Actions for Table' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Rename view' }));
 
     const input = await screen.findByRole('textbox', { name: 'View name' });
@@ -107,11 +150,11 @@ describe('ViewTabs', () => {
     const user = userEvent.setup();
     const props = renderTabs();
 
-    await user.click(screen.getByRole('tab', { name: /Table/ }));
+    await user.click(screen.getByRole('button', { name: 'Actions for Table' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Duplicate view' }));
     expect(props.onDuplicateView).toHaveBeenCalledWith(TABLE, 'Table copy');
 
-    await user.click(screen.getByRole('tab', { name: /Table/ }));
+    await user.click(screen.getByRole('button', { name: 'Actions for Table' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete view' }));
 
     const dialog = await screen.findByRole('dialog');

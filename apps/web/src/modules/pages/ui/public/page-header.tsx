@@ -1,11 +1,12 @@
 'use client';
 
+import { PAGE_TITLE_MAX_LENGTH } from '@notio/contracts';
 import { Lock, Star } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import { useRouter } from 'next/navigation';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { cn } from 'cn';
 import { toast } from '@/shared/ui/toast';
+import { Button } from '@/shared/ui/button';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -17,8 +18,10 @@ import {
 import { formatDate } from '@/core/preferences/preferences';
 import { usePreferences } from '@/core/preferences/preferences.store';
 import { useSidebarStore } from '@/core/stores/sidebar.store';
-import { usePages } from '../../hooks/use-pages';
-import { normalizePageTitle } from '../../utils/page';
+import { useCreatePageAndNavigate } from '../../hooks/use-create-page-and-navigate';
+import { usePageDetails } from '../../hooks/use-page-details';
+import { PageTitleConflict, usePageTitleSave } from '../../hooks/use-page-title-save';
+import { useUpdatePage } from '../../hooks/use-update-page';
 import { editedAgo } from '../../utils/time-ago';
 import { PageActionsMenu } from '../private/page-actions-menu';
 
@@ -64,43 +67,43 @@ async function copyDocumentContent(): Promise<'copied' | 'failed'> {
   }
 }
 
-export function PageHeader({ workspaceId, pageId }: PageHeaderProps) {
+export function PageHeader(props: PageHeaderProps) {
+  return <PageHeaderContent key={`${props.workspaceId}:${props.pageId}`} {...props} />;
+}
+
+function PageHeaderContent({ workspaceId, pageId }: PageHeaderProps) {
   const t = useTranslations('pages.header');
   const sidebarCollapsed = useSidebarStore((state) => state.collapsed);
   const tMenu = useTranslations('pages.menu');
   const tCommon = useTranslations('common');
   const locale = useLocale();
   const preferences = usePreferences();
-  const router = useRouter();
-  const { breadcrumb, pageDetail, createPage, renamePage, toggleFavorite } = usePages(
-    workspaceId,
-    pageId,
-    'breadcrumb',
-  );
-  const [tick, setTick] = useState(0);
-  const [title, setTitle] = useState<string | null>(null);
+  const { breadcrumb, pageDetail } = usePageDetails(workspaceId, pageId);
+  const { createPageAndNavigate, isPending: isCreatingPage } = useCreatePageAndNavigate();
+  const updatePage = useUpdatePage();
+  const [, refreshTime] = useState(0);
+  const [focusedTitle, setFocusedTitle] = useState<string | null>(null);
+  const titleBase = useRef<{ title: string } | null>(null);
+  const saveStatusId = useId();
 
   const chain = breadcrumb.data ?? [];
   // Get metadata from detail: it's polled more frequently and contains isLocked.
   const page = pageDetail.data ?? chain.at(-1) ?? null;
   const isLocked = page?.isLocked === true;
   const isTrashed = page?.isTrashed === true;
-  const isReadOnly = isLocked || isTrashed;
+  const isReadOnly = !page || isLocked || isTrashed;
+  const titleSave = usePageTitleSave(workspaceId, pageId, tCommon('untitled'));
+  const displayedTitle = focusedTitle ?? titleSave.draft?.title ?? page?.title ?? '';
+  const saveFailed = titleSave.status === 'error';
+  const isSaving = titleSave.status === 'pending' || titleSave.status === 'saving';
 
   // Tick every 30 seconds so "time ago" updates automatically.
   useEffect(() => {
-    const interval = setInterval(() => setTick((value) => value + 1), 30_000);
+    const interval = setInterval(() => refreshTime((value) => value + 1), 30_000);
 
     return () => clearInterval(interval);
   }, []);
 
-  // Local title syncs on page change but not on every refetch —
-  // otherwise cursor would jump while typing.
-  useEffect(() => {
-    setTitle(null);
-  }, [pageId]);
-
-  const displayedTitle = title ?? page?.title ?? '';
   // Time units translated here: utility returns structure.
   const ago = page ? editedAgo(page.updatedAt) : null;
   const agoText =
@@ -115,35 +118,6 @@ export function PageHeader({ workspaceId, pageId }: PageHeaderProps) {
             : ago.unit === 'days'
               ? t('daysAgo', { count: ago.value })
               : formatDate(ago.value, preferences, locale);
-
-  void tick;
-
-  // Debounced title save: 800ms after last change.
-  useEffect(() => {
-    if (title === null || title === (page?.title ?? '')) {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      const next = normalizePageTitle(title, tCommon('untitled'));
-
-      if (next !== page?.title) {
-        renamePage.mutate({ id: pageId, workspaceId, title: next });
-      }
-    }, 800);
-
-    return () => clearTimeout(timer);
-  }, [title, page?.title, pageId, workspaceId, renamePage, tCommon]);
-
-  async function addChildPage(): Promise<void> {
-    const created = await createPage.mutateAsync({
-      workspaceId,
-      parentId: pageId,
-      title: '',
-    });
-
-    router.push(`/workspaces/${workspaceId}/${created.id}`);
-  }
 
   return (
     <>
@@ -206,13 +180,15 @@ export function PageHeader({ workspaceId, pageId }: PageHeaderProps) {
             <button
               type="button"
               aria-label={page?.isFavorite ? tMenu('favoriteRemove') : tMenu('favoriteAdd')}
+              aria-pressed={page?.isFavorite ?? false}
+              disabled={!page || updatePage.isPending}
               title={page?.isFavorite ? tMenu('favoriteRemove') : tMenu('favoriteAdd')}
               onClick={() =>
                 page &&
-                toggleFavorite.mutate({
+                updatePage.mutate({
                   id: page.id,
                   workspaceId,
-                  isFavorite: !page.isFavorite,
+                  patch: { isFavorite: !page.isFavorite },
                 })
               }
               className="text-muted-foreground hover:text-foreground rounded p-1 transition-colors"
@@ -237,9 +213,13 @@ export function PageHeader({ workspaceId, pageId }: PageHeaderProps) {
                     toast(tMenu('copyFailed'));
                   }
                 }}
-                onCreateChildPage={() => {
-                  void addChildPage();
-                }}
+                onCreateChildPage={
+                  isCreatingPage
+                    ? undefined
+                    : () => {
+                        void createPageAndNavigate({ workspaceId, parentId: pageId, title: '' });
+                      }
+                }
                 showLock
               />
             ) : null}
@@ -252,18 +232,70 @@ export function PageHeader({ workspaceId, pageId }: PageHeaderProps) {
           value={displayedTitle}
           placeholder={tCommon('untitled')}
           aria-label={t('titleLabel')}
+          aria-invalid={saveFailed || undefined}
+          aria-describedby={saveFailed || isSaving ? saveStatusId : undefined}
           disabled={isReadOnly}
+          maxLength={PAGE_TITLE_MAX_LENGTH}
           title={isTrashed ? t('trashed') : isLocked ? t('locked') : undefined}
-          onChange={(event) => setTitle(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              // Remove focus from document: title will be saved by debounce.
-              (event.target as HTMLInputElement).blur();
+          onFocus={() => {
+            titleBase.current = titleSave.draft?.base ?? { title: page?.title ?? '' };
+            setFocusedTitle(displayedTitle);
+          }}
+          onChange={(event) => {
+            setFocusedTitle(event.target.value);
+            titleSave.changeTitle(
+              event.target.value,
+              titleBase.current ?? { title: page?.title ?? '' },
+            );
+          }}
+          onBlur={() => {
+            titleBase.current = null;
+            setFocusedTitle(null);
+            if (titleSave.getSnapshot().status === 'pending') {
+              void titleSave.flush();
             }
           }}
-          className="mt-4 mb-2 w-full bg-transparent text-center text-4xl font-bold outline-none placeholder:text-neutral-300 disabled:cursor-default disabled:opacity-60 dark:placeholder:text-neutral-700"
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }}
+          className="focus-visible:ring-ring mt-4 mb-2 w-full rounded bg-transparent text-center text-4xl font-bold outline-none placeholder:text-neutral-300 focus-visible:ring-2 disabled:cursor-default disabled:opacity-60 dark:placeholder:text-neutral-700"
         />
+        {isSaving && (
+          <p id={saveStatusId} role="status" className="text-muted-foreground text-center text-sm">
+            {t('savingTitle')}
+          </p>
+        )}
+        {saveFailed && (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <p id={saveStatusId} role="alert" className="text-destructive text-sm">
+              {t(
+                titleSave.error instanceof PageTitleConflict ? 'titleConflict' : 'titleSaveFailed',
+              )}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void titleSave.flush()}
+            >
+              {t('retryTitleSave')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                titleSave.discard();
+                setFocusedTitle(null);
+              }}
+            >
+              {t('discardTitleDraft')}
+            </Button>
+          </div>
+        )}
       </div>
     </>
   );

@@ -1,52 +1,42 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Clock,
   ListFilter,
-  Lock,
   Plus,
   Search,
   SlidersHorizontal,
   Star,
+  UserRound,
   Users,
 } from 'lucide-react';
 import { cn } from 'cn';
-import type { Page } from '@notio/contracts';
 import { useAuth } from '@/modules/auth';
-import { shortAgo, usePages } from '@/modules/pages';
+import { shortAgo, useCreatePageAndNavigate, usePages } from '@/modules/pages';
 import { useWorkspaces } from '@/modules/workspaces';
 import { Button } from '@/shared/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 import { readPageVisits } from '../../preferences/last-page';
-import { COLUMN_ICONS, LIBRARY_COLUMNS, LibraryRow, type LibraryColumn } from './library-row';
+import { LIBRARY_COLUMNS, type HideableLibraryColumn } from './library-columns';
+import { buildLibraryRows, type LibrarySourceFilter, type LibraryTab } from './library-page-list';
+import { LibraryRow } from './library-row';
 
 interface LibraryViewProps {
   workspaceId: string;
 }
 
-/** Which pages the table shows. Every tab maps to real page data. */
-type LibraryTab = 'recent' | 'favorites' | 'shared' | 'private';
-
-/** Where a page sits: at the workspace root or inside another page. */
-type SourceFilter = 'all' | 'root' | 'nested';
-
-interface Row {
-  page: Page;
-  depth: number;
-}
-
 const TABS: readonly { id: LibraryTab; icon: typeof Clock }[] = [
   { id: 'recent', icon: Clock },
   { id: 'favorites', icon: Star },
-  { id: 'shared', icon: Users },
-  { id: 'private', icon: Lock },
+  { id: 'others', icon: Users },
+  { id: 'mine', icon: UserRound },
 ];
 
-const SOURCES: readonly SourceFilter[] = ['all', 'root', 'nested'];
+const SOURCES: readonly LibrarySourceFilter[] = ['all', 'root', 'nested'];
+const HIDEABLE_COLUMNS = LIBRARY_COLUMNS.filter((column) => column.id !== 'name');
 
 const TAB_CLASS =
   'flex h-7 items-center gap-1.5 rounded-md px-2 text-sm transition-colors whitespace-nowrap';
@@ -56,10 +46,8 @@ const TOOL_BUTTON_CLASS =
 /**
  * Library: the workspace home as a sortable table of every page.
  *
- * The table is flat data nested on the client: `usePages` with scope `all`
- * returns every page of the workspace with its `parentId`, so a tab, a search
- * or a source filter applies to the whole workspace rather than to the branch
- * that happens to be loaded. Filtering switches the table to a flat list
+ * The table uses the full workspace page list, so filters include pages outside
+ * the currently loaded sidebar branches. Filtering switches the table to a flat list
  * sorted by edit time; the "Recent" tab without filters keeps the tree order
  * and the expand chevrons.
  *
@@ -69,16 +57,16 @@ const TOOL_BUTTON_CLASS =
 export function LibraryView({ workspaceId }: LibraryViewProps) {
   const t = useTranslations('library');
   const locale = useLocale();
-  const router = useRouter();
-  const { allPages, createPage } = usePages(workspaceId, null, 'all');
+  const allPages = usePages(workspaceId, 'all');
+  const { createPageAndNavigate, isPending: isCreatingPage } = useCreatePageAndNavigate();
   const { members } = useWorkspaces(workspaceId);
   const { session } = useAuth();
 
   const [tab, setTab] = useState<LibraryTab>('recent');
-  const [source, setSource] = useState<SourceFilter>('all');
+  const [source, setSource] = useState<LibrarySourceFilter>('all');
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<LibraryColumn>>(new Set());
+  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<HideableLibraryColumn>>(new Set());
   // Collapsed parents by id: the tree is expanded by default, so a missing
   // entry means "children are visible".
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -99,34 +87,7 @@ export function LibraryView({ workspaceId }: LibraryViewProps) {
     }
   }, [searchOpen]);
 
-  const NameIcon = COLUMN_ICONS.name;
-  const CreatorIcon = COLUMN_ICONS.createdBy;
-  const SourceIcon = COLUMN_ICONS.source;
-  const EditedIcon = COLUMN_ICONS.lastEdited;
-  const VisitedIcon = COLUMN_ICONS.lastVisited;
-
   const me = session.data?.user.id ?? null;
-  const pages = useMemo(() => allPages.data ?? [], [allPages.data]);
-
-  const byId = useMemo(() => new Map(pages.map((page) => [page.id, page])), [pages]);
-
-  /** Children by parent id; a page whose parent is gone is shown as a root. */
-  const childrenOf = useMemo(() => {
-    const map = new Map<string | null, Page[]>();
-
-    for (const page of pages) {
-      const parentId = page.parentId !== null && byId.has(page.parentId) ? page.parentId : null;
-      const siblings = map.get(parentId);
-
-      if (siblings === undefined) {
-        map.set(parentId, [page]);
-      } else {
-        siblings.push(page);
-      }
-    }
-
-    return map;
-  }, [pages, byId]);
 
   const creators = useMemo(() => {
     const map = new Map<string, string>();
@@ -141,72 +102,14 @@ export function LibraryView({ workspaceId }: LibraryViewProps) {
   /** Fallback for the current user: their own pages keep a name even if the member list fails. */
   const myName = session.data?.user.name.trim() || session.data?.user.email || null;
 
-  const needle = query.trim().toLowerCase();
-  const filtered = tab !== 'recent' || source !== 'all' || needle.length > 0;
-
-  const visiblePages = useMemo(
-    () =>
-      pages.filter((page) => {
-        if (tab === 'favorites' && !page.isFavorite) {
-          return false;
-        }
-
-        if (tab === 'shared' && (me === null || page.createdBy === me)) {
-          return false;
-        }
-
-        if (tab === 'private' && (me === null || page.createdBy !== me)) {
-          return false;
-        }
-
-        if (source === 'root' && page.parentId !== null) {
-          return false;
-        }
-
-        if (source === 'nested' && page.parentId === null) {
-          return false;
-        }
-
-        return needle.length === 0 || page.title.toLowerCase().includes(needle);
-      }),
-    [pages, tab, source, me, needle],
+  const { rows, filtered } = useMemo(
+    () => buildLibraryRows(allPages.data ?? [], { tab, source, query, authorId: me, collapsed }),
+    [allPages.data, tab, source, query, me, collapsed],
   );
-
-  const rows = useMemo<Row[]>(() => {
-    // A filter flattens the table: matching pages are not necessarily related,
-    // and indenting them by a hidden parent would read as a random offset.
-    if (filtered) {
-      return visiblePages
-        .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-        .map((page) => ({ page, depth: 0 }));
-    }
-
-    const result: Row[] = [];
-
-    const walk = (parentId: string | null, depth: number): void => {
-      for (const page of childrenOf.get(parentId) ?? []) {
-        result.push({ page, depth });
-
-        if (!collapsed.has(page.id)) {
-          walk(page.id, depth + 1);
-        }
-      }
-    };
-
-    walk(null, 0);
-
-    return result;
-  }, [filtered, visiblePages, childrenOf, collapsed]);
-
-  const visibleColumns = useMemo(() => {
-    const set = new Set<LibraryColumn>(LIBRARY_COLUMNS);
-
-    for (const column of hiddenColumns) {
-      set.delete(column);
-    }
-
-    return set;
-  }, [hiddenColumns]);
+  const visibleColumns = LIBRARY_COLUMNS.filter(
+    ({ id }) => id === 'name' || !hiddenColumns.has(id),
+  );
+  const visibleColumnIds = visibleColumns.map(({ id }) => id);
 
   const formatTime = useMemo(() => {
     // `short` rather than `narrow`: the narrow Russian form drops the "ago"
@@ -234,7 +137,7 @@ export function LibraryView({ workspaceId }: LibraryViewProps) {
     });
   }
 
-  function toggleColumn(column: LibraryColumn): void {
+  function toggleColumn(column: HideableLibraryColumn): void {
     setHiddenColumns((current) => {
       const next = new Set(current);
 
@@ -248,27 +151,26 @@ export function LibraryView({ workspaceId }: LibraryViewProps) {
     });
   }
 
-  async function addPage(): Promise<void> {
-    const created = await createPage.mutateAsync({ workspaceId, parentId: null, title: '' });
-
-    router.push(`/workspaces/${workspaceId}/${created.id}`);
-  }
-
   const loading = allPages.isPending;
   const failed = allPages.isError;
+  const status = loading
+    ? t('loading')
+    : failed
+      ? t('loadFailed')
+      : rows.length === 0
+        ? t(filtered ? 'emptyFiltered' : 'empty')
+        : null;
 
   return (
     <div className="pt-6">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">{t('title')}</h1>
         <Button
-          onClick={() => {
-            void addPage();
-          }}
-          disabled={createPage.isPending}
-          className="h-7 rounded-md bg-blue-600 px-2.5 text-[13px] text-white hover:bg-blue-700 disabled:opacity-60"
+          onClick={() => void createPageAndNavigate({ workspaceId })}
+          disabled={isCreatingPage}
+          size="sm"
         >
-          <Plus aria-hidden="true" className="size-3.5" />
+          <Plus data-icon="inline-start" aria-hidden="true" />
           {t('newPage')}
         </Button>
       </div>
@@ -386,27 +288,21 @@ export function LibraryView({ workspaceId }: LibraryViewProps) {
             </PopoverTrigger>
             <PopoverContent align="end" className="w-52">
               <p className="px-1 text-xs font-medium text-muted-foreground">{t('columnsTitle')}</p>
-              {LIBRARY_COLUMNS.map((column) => {
-                const Icon = COLUMN_ICONS[column];
-
-                return (
-                  <button
-                    key={column}
-                    type="button"
-                    onClick={() => toggleColumn(column)}
-                    aria-pressed={!hiddenColumns.has(column)}
-                    className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-sm hover:bg-muted"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      {t(`columns.${column}`)}
-                    </span>
-                    {hiddenColumns.has(column) ? null : (
-                      <Check className="size-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                );
-              })}
+              {HIDEABLE_COLUMNS.map(({ id, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => toggleColumn(id)}
+                  aria-pressed={!hiddenColumns.has(id)}
+                  className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-sm hover:bg-muted"
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    {t(`columns.${id}`)}
+                  </span>
+                  {hiddenColumns.has(id) ? null : <Check className="size-3.5" aria-hidden="true" />}
+                </button>
+              ))}
             </PopoverContent>
           </Popover>
         </div>
@@ -416,86 +312,50 @@ export function LibraryView({ workspaceId }: LibraryViewProps) {
         <table className="w-full table-fixed border-collapse" aria-label={t('tableLabel')}>
           <thead className="bg-muted/40">
             <tr className="text-xs text-muted-foreground">
-              <th scope="col" className="w-[38%] py-2 pr-2 pl-2 text-left font-medium">
-                <span className="flex items-center gap-1.5">
-                  <NameIcon className="size-3.5" aria-hidden="true" />
-                  {t('columns.name')}
-                </span>
-              </th>
-              {visibleColumns.has('createdBy') ? (
-                <th scope="col" className="w-[16%] py-2 pr-2 text-left font-medium">
+              {visibleColumns.map(({ id, width, icon: Icon }) => (
+                <th
+                  key={id}
+                  scope="col"
+                  style={{ width }}
+                  className={cn('py-2 pr-2 text-left font-medium', id === 'name' && 'pl-2')}
+                >
                   <span className="flex items-center gap-1.5">
-                    <CreatorIcon className="size-3.5" aria-hidden="true" />
-                    {t('columns.createdBy')}
+                    <Icon className="size-3.5" aria-hidden="true" />
+                    {t(`columns.${id}`)}
                   </span>
                 </th>
-              ) : null}
-              {visibleColumns.has('source') ? (
-                <th scope="col" className="w-[20%] py-2 pr-2 text-left font-medium">
-                  <span className="flex items-center gap-1.5">
-                    <SourceIcon className="size-3.5" aria-hidden="true" />
-                    {t('columns.source')}
-                  </span>
-                </th>
-              ) : null}
-              {visibleColumns.has('lastEdited') ? (
-                <th scope="col" className="w-[13%] py-2 pr-2 text-left font-medium">
-                  <span className="flex items-center gap-1.5">
-                    <EditedIcon className="size-3.5" aria-hidden="true" />
-                    {t('columns.lastEdited')}
-                  </span>
-                </th>
-              ) : null}
-              {visibleColumns.has('lastVisited') ? (
-                <th scope="col" className="w-[13%] py-2 pr-2 text-left font-medium">
-                  <span className="flex items-center gap-1.5">
-                    <VisitedIcon className="size-3.5" aria-hidden="true" />
-                    {t('columns.lastVisited')}
-                  </span>
-                </th>
-              ) : null}
+              ))}
             </tr>
           </thead>
           <tbody>
-            {loading ? (
+            {status !== null ? (
               <tr>
-                <td colSpan={5} className="px-2 py-6 text-center text-sm text-muted-foreground">
-                  {t('loading')}
+                <td colSpan={visibleColumns.length} className="px-2 py-6 text-center text-sm">
+                  <span
+                    role={failed ? 'alert' : 'status'}
+                    className={failed ? 'text-destructive' : 'text-muted-foreground'}
+                  >
+                    {status}
+                  </span>
                 </td>
               </tr>
             ) : null}
 
-            {failed ? (
-              <tr>
-                <td colSpan={5} className="px-2 py-6 text-center text-sm text-red-600">
-                  {t('loadFailed')}
-                </td>
-              </tr>
-            ) : null}
-
-            {!loading && !failed && rows.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="px-2 py-6 text-center text-sm text-muted-foreground">
-                  {filtered ? t('emptyFiltered') : t('empty')}
-                </td>
-              </tr>
-            ) : null}
-
-            {rows.map(({ page, depth }) => (
+            {rows.map(({ page, depth, parent, expandable, expanded }) => (
               <LibraryRow
                 key={page.id}
                 workspaceId={workspaceId}
                 page={page}
                 depth={depth}
-                parent={page.parentId !== null ? byId.get(page.parentId) : undefined}
+                parent={parent}
                 creatorName={
                   creators.get(page.createdBy) ??
                   (me !== null && page.createdBy === me ? myName : null)
                 }
                 visitedAt={visits[page.id] ?? null}
-                visible={visibleColumns}
-                expandable={(childrenOf.get(page.id)?.length ?? 0) > 0}
-                expanded={!collapsed.has(page.id)}
+                columns={visibleColumnIds}
+                expandable={expandable}
+                expanded={expanded}
                 onToggle={() => toggleCollapsed(page.id)}
                 formatTime={formatTime}
               />

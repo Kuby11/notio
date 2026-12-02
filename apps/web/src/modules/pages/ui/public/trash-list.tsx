@@ -2,7 +2,9 @@
 
 import { RotateCcw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { toast } from '@/shared/ui/toast';
 import { usePages } from '../../hooks/use-pages';
+import { useUpdatePage } from '../../hooks/use-update-page';
 import { PageTreeStatus } from '../private/page-tree-status';
 
 interface TrashListProps {
@@ -19,7 +21,9 @@ interface TrashListProps {
 export function TrashList({ workspaceId }: TrashListProps) {
   const t = useTranslations('pages.trash');
   const tCommon = useTranslations('common');
-  const { trash, restorePage } = usePages(workspaceId, null, 'trash');
+  const tSidebar = useTranslations('sidebar');
+  const trash = usePages(workspaceId, 'trash');
+  const updatePage = useUpdatePage();
 
   if (trash.isPending) {
     return <PageTreeStatus>{t('trashLoading')}</PageTreeStatus>;
@@ -48,8 +52,13 @@ export function TrashList({ workspaceId }: TrashListProps) {
             <span className="min-w-0 flex-1 truncate px-0.5 text-sm">{title}</span>
             <button
               type="button"
-              onClick={() => restorePage.mutate({ id: page.id, workspaceId })}
-              disabled={restorePage.isPending}
+              onClick={() =>
+                updatePage.mutate(
+                  { id: page.id, workspaceId, patch: { isTrashed: false } },
+                  { onError: () => toast(tSidebar('pageActionFailed')) },
+                )
+              }
+              disabled={updatePage.isPending}
               aria-label={t('restore', { title })}
               title={t('restore', { title })}
               className="rounded p-1.5 text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"

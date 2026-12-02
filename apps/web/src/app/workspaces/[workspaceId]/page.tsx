@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import { AppLayout } from '@/core/ui/app-layout';
 import { LibraryView } from '@/core/ui/library/library-view';
 import { StartPageRedirect } from '@/core/ui/start-page-redirect';
 import { fetchWorkspaceName } from '@/shared/server/metadata';
@@ -24,9 +23,9 @@ export default async function WorkspacePage({
   const { workspaceId } = await params;
 
   return (
-    <AppLayout workspaceId={workspaceId}>
+    <>
       <StartPageRedirect workspaceId={workspaceId} />
       <LibraryView workspaceId={workspaceId} />
-    </AppLayout>
+    </>
   );
 }

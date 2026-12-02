@@ -1,58 +1,18 @@
-import type { FileMeta } from '@notio/contracts';
 import { FileMetaSchema } from '@notio/contracts';
-import { HttpError, type TokenProvider } from '../../../shared/types';
-import { env } from '../../../shared/configs/env';
+import { createGatewayClient } from '../../../shared/api/gateway-client';
+import type { TokenProvider } from '../../../shared/types';
 import type { MediaRepository } from '../types/ports';
 
-/**
- * Media repository over the gateway.
- *
- * The file is sent as a multipart request; RFC 7807 errors become HttpError
- * with the service detail, which drives the size/type toast text.
- */
-/** Error text from the RFC 7807 response; the status when it is garbage. */
-async function problemMessage(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: string };
-
-    return body.detail ?? `Failed to upload file: HTTP ${response.status}`;
-  } catch {
-    return `Failed to upload file: HTTP ${response.status}`;
-  }
-}
-
 export function createMediaRepositoryApi(accessToken: TokenProvider): MediaRepository {
-  const baseUrl = env.NEXT_PUBLIC_GATEWAY_URL;
-
-  async function authHeaders(): Promise<Record<string, string>> {
-    const token = await accessToken.execute();
-
-    if (token === null) {
-      throw new HttpError(401, 'Authorization required');
-    }
-
-    return { authorization: `Bearer ${token}` };
-  }
+  const { json } = createGatewayClient(accessToken);
 
   return {
-    async upload({ workspaceId, file }) {
-      const headers = await authHeaders();
+    upload({ workspaceId, file }) {
       const form = new FormData();
-
       form.set('workspaceId', workspaceId);
       form.set('file', file);
 
-      const response = await fetch(`${baseUrl}/api/media/files`, {
-        method: 'POST',
-        headers,
-        body: form,
-      });
-
-      if (!response.ok) {
-        throw new HttpError(response.status, await problemMessage(response));
-      }
-
-      return FileMetaSchema.parse(await response.json()) satisfies FileMeta;
+      return json('/api/media/files', FileMetaSchema.parse, { method: 'POST', body: form });
     },
   };
 }

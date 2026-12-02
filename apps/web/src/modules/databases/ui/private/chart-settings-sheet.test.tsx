@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -50,22 +50,21 @@ function view(type: DatabaseViewType): DatabaseView {
 
 function renderSheet(
   type: DatabaseViewType,
-  onUpdateView = vi.fn<(input: UpdateViewInput) => void>(),
-  onChangeType = vi.fn<(type: DatabaseViewType) => void>(),
+  onSaveView = vi.fn<(input: UpdateViewInput) => Promise<void>>().mockResolvedValue(undefined),
 ) {
+  const onOpenChange = vi.fn<(open: boolean) => void>();
   renderWithIntl(
     <ChartSettingsSheet
       open
-      onOpenChange={vi.fn<(open: boolean) => void>()}
+      onOpenChange={onOpenChange}
       properties={PROPERTIES}
       view={view(type)}
       databaseTitle="Tasks"
-      onChangeType={onChangeType}
-      onUpdateView={onUpdateView}
+      onSaveView={onSaveView}
     />,
   );
 
-  return { onUpdateView, onChangeType };
+  return { onSaveView, onOpenChange };
 }
 
 describe('ChartSettingsSheet', () => {
@@ -100,7 +99,7 @@ describe('ChartSettingsSheet', () => {
 
   it('updates the chart grouping from the X axis control', async () => {
     const user = userEvent.setup();
-    const { onUpdateView } = renderSheet('chart_vertical');
+    const { onSaveView } = renderSheet('chart_vertical');
 
     const groupControl = screen.getAllByText('What to show')[0];
 
@@ -110,40 +109,44 @@ describe('ChartSettingsSheet', () => {
 
     await user.click(groupControl);
     await user.click(await screen.findByRole('menuitem', { name: 'Due date' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    expect(onUpdateView).toHaveBeenCalledWith({
+    expect(onSaveView).toHaveBeenCalledWith({
       chart: chart({ groupPropertyId: 'due' }),
     });
   });
 
-  it('renames the chart on blur', async () => {
+  it('keeps the edited chart name in the draft until saved', async () => {
     const user = userEvent.setup();
-    const { onUpdateView } = renderSheet('chart_vertical');
+    const { onSaveView } = renderSheet('chart_vertical');
     const input = screen.getByRole('textbox', { name: 'Chart name' });
 
     await user.clear(input);
     await user.type(input, 'Revenue');
     await user.tab();
+    expect(onSaveView).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    expect(onUpdateView).toHaveBeenCalledWith({ name: 'Revenue' });
+    expect(onSaveView).toHaveBeenCalledWith({ name: 'Revenue' });
   });
 
   it('sets a filter from the hidden filter editor', async () => {
     const user = userEvent.setup();
-    const { onUpdateView } = renderSheet('chart_vertical');
+    const { onSaveView } = renderSheet('chart_vertical');
 
     await user.click(screen.getByRole('button', { name: /Filter/ }));
     await user.click(screen.getByText('Choose property'));
     await user.click(await screen.findByRole('menuitem', { name: 'Status' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    expect(onUpdateView).toHaveBeenCalledWith({
+    expect(onSaveView).toHaveBeenCalledWith({
       filter: { propertyId: 'status', operator: 'is_not_empty' },
     });
   });
 
   it('uses a numeric property with an aggregation for the chart value', async () => {
     const user = userEvent.setup();
-    const { onUpdateView } = renderSheet('chart_vertical');
+    const { onSaveView } = renderSheet('chart_vertical');
     const valueControl = screen.getAllByText('What to show')[1];
 
     if (!valueControl) {
@@ -152,13 +155,48 @@ describe('ChartSettingsSheet', () => {
 
     await user.click(valueControl);
     await user.click(await screen.findByRole('menuitem', { name: 'Amount' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    expect(onUpdateView).toHaveBeenCalledWith({
+    expect(onSaveView).toHaveBeenCalledWith({
       chart: chart({
         groupPropertyId: 'status',
         valuePropertyId: 'amount',
         aggregation: 'sum',
       }),
     });
+  });
+
+  it('saves rapid changes together and preserves the draft when a write fails', async () => {
+    const user = userEvent.setup();
+    let rejectSave!: (reason: Error) => void;
+    const request = new Promise<void>((_, reject) => {
+      rejectSave = reject;
+    });
+    const { onSaveView, onOpenChange } = renderSheet(
+      'chart_vertical',
+      vi
+        .fn<(input: UpdateViewInput) => Promise<void>>()
+        .mockImplementationOnce(() => request)
+        .mockResolvedValue(undefined),
+    );
+    await user.click(screen.getAllByText('What to show')[0]!);
+    await user.click(await screen.findByRole('menuitem', { name: 'Due date' }));
+    await user.click(screen.getAllByText('What to show')[1]!);
+    await user.click(await screen.findByRole('menuitem', { name: 'Amount' }));
+
+    expect(onSaveView).not.toHaveBeenCalled();
+    const changes = {
+      chart: chart({ groupPropertyId: 'due', valuePropertyId: 'amount', aggregation: 'sum' }),
+    };
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(onSaveView).toHaveBeenCalledExactlyOnceWith(changes);
+    expect(screen.getByRole('button', { name: 'Saving changes…' })).toBeDisabled();
+
+    await act(async () => rejectSave(new Error('Request failed')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save chart settings');
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(onSaveView).toHaveBeenNthCalledWith(2, changes);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createFakeDatabaseRepository } from '../../../../../test/database-fixture';
@@ -7,6 +7,26 @@ import { gatewayStub, renderWithProviders } from '../../../../../test/auth-fixtu
 import { DatabaseView } from './database-view';
 
 const DB_ID = 'db-view-test-123';
+
+it('loads the selected chart view inside its labelled tab panel', async () => {
+  const databases = createFakeDatabaseRepository();
+  await databases.get(DB_ID);
+  const chart = await databases.createView({
+    databaseId: DB_ID,
+    name: 'Revenue',
+    type: 'chart_number',
+  });
+
+  renderWithProviders(<DatabaseView databaseId={DB_ID} initialViewId={chart.id} />, gatewayStub(), {
+    databases,
+  });
+
+  const panel = await screen.findByRole('tabpanel', { name: 'Revenue' });
+  expect(
+    await within(panel).findByRole('button', { name: 'Chart settings' }, { timeout: 6_000 }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Revenue' })).toHaveAttribute('aria-controls', panel.id);
+}, 10_000);
 
 describe('DatabaseView properties', () => {
   it('adds a property of the selected type from the table header', async () => {

@@ -31,7 +31,8 @@ import {
   firstTextblockPosition,
   insertBlockBelow,
 } from '../../utils/block-insert';
-import { blocksToEditorDocument, findBlockIdAtSelection } from '../../utils/block';
+import { findBlockIdAtSelection } from '../../utils/block';
+import { DocumentSaveConflict } from '../../utils/autosave';
 import { editorExtensions } from '../../utils/editor-extensions';
 import {
   insertDatabaseBelow,
@@ -40,7 +41,7 @@ import {
 } from '../../utils/database-block';
 import { insertSubPageBelow, setSubPageBridge } from '../../utils/sub-page';
 import { setMediaBridge } from '../../utils/media-bridge';
-import { collectWorkspacePages, setPageLinkBridge } from '../../utils/page-link';
+import { setPageLinkBridge } from '../../utils/page-link';
 import { mediaFileUrl, useMedia } from '../../../media';
 import { env } from '../../../../shared/configs/env';
 import { useContainer } from '../../../../core/container';
@@ -55,6 +56,7 @@ import { SlashMenu } from '../private/slash-menu';
 import { TableControls } from '../private/table-controls';
 import { TextBubbleMenu } from '../private/text-bubble-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+import { Button } from '@/shared/ui/button';
 
 interface EditorProps {
   pageId: string;
@@ -112,18 +114,22 @@ const DRAG_HANDLE_NESTED: NestedOptions = {
   ],
 };
 
-export function Editor({ pageId, workspaceId }: EditorProps) {
+export function Editor(props: EditorProps) {
+  return <PageEditor key={`${props.workspaceId}:${props.pageId}`} {...props} />;
+}
+
+function PageEditor({ pageId, workspaceId }: EditorProps) {
   const t = useTranslations('editor');
   const {
     document: pageDocument,
-    isPageLocked,
-    isPageTrashed,
+    isPageEditable,
     setSelectedBlock,
     autosave,
     createSubPage,
     createDatabaseBlock,
     getDatabaseBlock,
   } = useEditor(pageId, workspaceId);
+  const hydrateDocument = autosave.hydrate;
   const { upload: uploadMediaFile } = useMedia();
   const { session } = useAuth();
   const { members } = useWorkspaces(workspaceId);
@@ -151,7 +157,6 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
 
   const editor = useTiptap({
     extensions: editorExtensions,
-    content: blocksToEditorDocument(pageDocument.data ?? []),
     // The editor is created on the client: Tiptap's SSR markup must not
     // diverge from the first client render.
     immediatelyRender: false,
@@ -162,7 +167,7 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
       setSelectedBlock(findBlockIdAtSelection(currentEditor.state));
       // Before hydration the document is transiently empty: autosaving that
       // state would wipe the page's entire server-rendered content.
-      if (hydratedPageId.current !== pageId) {
+      if (hydratedPageId.current !== pageId || !currentEditor.isEditable) {
         return;
       }
 
@@ -173,18 +178,17 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
     },
   });
 
-  // Locked or trashed page: content is read-only. While the state loads we
-  // edit as usual — false arrives after loading.
   useEffect(() => {
-    if (!editor) {
+    if (!editor || editor.isEditable === isPageEditable) {
       return;
     }
 
-    editor.setEditable(isPageLocked !== true && isPageTrashed !== true);
-  }, [editor, isPageLocked, isPageTrashed]);
+    editor.setEditable(isPageEditable, false);
+  }, [editor, isPageEditable]);
 
   useEffect(() => {
-    if (!editor || !pageDocument.data) {
+    const blocks = pageDocument.data;
+    if (!editor || !blocks) {
       return;
     }
 
@@ -193,8 +197,6 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
     if (hydratedPageId.current === pageId) {
       return;
     }
-
-    const content = blocksToEditorDocument(pageDocument.data);
 
     // Tiptap's React nodes (TaskItem/Details) mount through flushSync.
     // Calling setContent straight from useEffect lands in React's lifecycle and prints
@@ -205,7 +207,7 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
         return;
       }
 
-      editor.commands.setContent(content, { emitUpdate: false });
+      editor.commands.setContent(hydrateDocument(blocks), { emitUpdate: false });
 
       const firstTextblock = firstTextblockPosition(editor.state.doc, -1);
 
@@ -224,7 +226,7 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
     }, 0);
 
     return () => clearTimeout(hydrationTimer);
-  }, [editor, pageId, pageDocument.data]);
+  }, [editor, hydrateDocument, pageId, pageDocument.data]);
 
   /**
    * An open menu at the handle locks DragHandle (meta lockDragHandle):
@@ -273,7 +275,7 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
         return;
       }
 
-      if (!(event.target instanceof Node) || !editor.view.dom.contains(event.target)) {
+      if (!(event.target instanceof Element) || !event.target.contains(editor.view.dom)) {
         return;
       }
 
@@ -476,7 +478,7 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
       workspaceId,
       currentPageId: pageId,
       getPage: (targetPageId) => pagesRef.current.getPage(targetPageId, workspaceId),
-      listPages: () => collectWorkspacePages(pagesRef.current, workspaceId),
+      listPages: () => pagesRef.current.listAll(workspaceId),
       // href is built by the view nodes; the Route type is inferred from the template literals,
       // a dynamic string is cast to it explicitly.
       navigate: (href) =>
@@ -567,7 +569,6 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
             cancelable: true,
             clientX: event.clientX,
             clientY: event.clientY,
-            view: window,
           }),
         );
       });
@@ -601,10 +602,11 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
 
     const viewDom = editor.view.dom;
     let rafId: number | null = null;
+    const forwardedEvents = new WeakSet<MouseEvent>();
 
     const protectCurrentBlock = (event: MouseEvent) => {
       const pos = hoveredBlockPosRef.current;
-      if (pos === null) {
+      if (pos === null || forwardedEvents.has(event)) {
         return;
       }
 
@@ -643,15 +645,14 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
       rafId = requestAnimationFrame(() => {
         rafId = null;
         const currentEditor = editorRef.current ?? editor;
-        currentEditor.view.dom.dispatchEvent(
-          new MouseEvent('mousemove', {
-            bubbles: true,
-            cancelable: true,
-            clientX: contentLeft + 4,
-            clientY: event.clientY,
-            view: window,
-          }),
-        );
+        const forwarded = new MouseEvent('mousemove', {
+          bubbles: true,
+          cancelable: true,
+          clientX: contentLeft + 4,
+          clientY: event.clientY,
+        });
+        forwardedEvents.add(forwarded);
+        currentEditor.view.dom.dispatchEvent(forwarded);
       });
     };
 
@@ -729,7 +730,7 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
 
       setBlockMenu({ open: false, pos: null });
 
-      if (!editor || !menu.open || menu.pos === null) {
+      if (!editor?.isEditable || !menu.open || menu.pos === null) {
         return;
       }
 
@@ -777,7 +778,7 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
 
       setActionsMenu({ open: false, pos: null });
 
-      if (!editor || !menu.open || menu.pos === null) {
+      if (!editor?.isEditable || !menu.open || menu.pos === null) {
         return;
       }
 
@@ -889,7 +890,7 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
     return <EditorStatus>{t('loadingDocument')}</EditorStatus>;
   }
 
-  if (pageDocument.isError) {
+  if (!pageDocument.data && pageDocument.isError) {
     return <EditorStatus tone="error">{t('loadFailed')}</EditorStatus>;
   }
 
@@ -910,9 +911,34 @@ export function Editor({ pageId, workspaceId }: EditorProps) {
 
       {databaseError && <EditorStatus tone="error">{t('databaseBlock.failed')}</EditorStatus>}
 
-      {autosave.status === 'error' && <EditorStatus tone="error">{t('saveFailed')}</EditorStatus>}
+      {autosave.status === 'error' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <EditorStatus tone="error">
+            {t(autosave.error instanceof DocumentSaveConflict ? 'saveConflict' : 'saveFailed')}
+          </EditorStatus>
+          <Button type="button" variant="outline" size="sm" onClick={() => void autosave.flush()}>
+            {t('retrySave')}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (editor && pageDocument.data) {
+                autosave.discard();
+                editor.commands.setContent(hydrateDocument(pageDocument.data), {
+                  emitUpdate: false,
+                });
+                setPendingDatabaseId(null);
+              }
+            }}
+          >
+            {t('discardDraft')}
+          </Button>
+        </div>
+      )}
 
-      {editor && (
+      {editor && isPageEditable && (
         <DragHandle
           editor={editor}
           pluginKey="notioBlockDragHandle"

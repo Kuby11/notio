@@ -179,12 +179,16 @@ export class DatabaseService {
 
     await this.assertWritable(row.workspaceId, actorId);
 
-    const updated = await this.repo.updateRowById(id, {
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.properties !== undefined ? { properties: input.properties } : {}),
-      ...(input.isTrashed !== undefined ? { isTrashed: input.isTrashed } : {}),
-      updatedAt: this.now(),
-    });
+    const updated = await this.repo.updateRowById(
+      id,
+      {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.properties !== undefined ? { properties: input.properties } : {}),
+        ...(input.isTrashed !== undefined ? { isTrashed: input.isTrashed } : {}),
+        updatedAt: this.now(),
+      },
+      input.propertyPatch,
+    );
 
     if (!updated) {
       throw new NotFoundError('Row not found');

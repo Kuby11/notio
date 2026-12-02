@@ -40,6 +40,11 @@
     },
     "loading": "Loading…",
     "loadFailed": "Failed to load pages",
+    "loadMore": "Load more pages",
+    "loadMoreFailed": "Could not load more pages",
+    "retry": "Try again",
+    "createFailed": "Could not create the page",
+    "pageActionFailed": "Could not update the page",
     "untitledFallback": "Untitled",
     "searchPlaceholder": "Search…",
     "closeSidebar": "Close sidebar",
@@ -82,6 +87,11 @@
     },
     "header": {
       "titleLabel": "Page title",
+      "savingTitle": "Saving title…",
+      "titleSaveFailed": "Could not save the title.",
+      "titleConflict": "The title changed elsewhere. Your edit is still here.",
+      "retryTitleSave": "Retry title save",
+      "discardTitleDraft": "Discard title edit",
       "editedAgo": "edited {time}",
       "justNow": "just now",
       "minutesAgo": "{count}m ago",
@@ -130,6 +140,7 @@
     "views": {
       "add": "Add view",
       "tablistLabel": "Database views",
+      "viewActions": "Actions for {name}",
       "groups": {
         "tables": "Tables",
         "boards": "Boards",
@@ -175,6 +186,9 @@
       "settings": "Chart settings",
       "viewSettings": "View settings",
       "settingsDescription": "Configure how this chart is displayed.",
+      "saveSettings": "Save changes",
+      "savingSettings": "Saving changes…",
+      "saveFailed": "Could not save chart settings. Try again.",
       "chart": "Chart",
       "xAxis": "X axis",
       "yAxis": "Y axis",
@@ -279,7 +293,9 @@
     },
     "view": {
       "loading": "Loading database…",
+      "chartLoading": "Loading chart…",
       "loadFailed": "Could not load the database",
+      "rowSaveFailed": "Could not save the row change. Try again.",
       "titleLabel": "Database title",
       "retry": "Try again"
     },
@@ -556,8 +572,8 @@
     "tabs": {
       "recent": "Recent",
       "favorites": "Favorites",
-      "shared": "Shared",
-      "private": "Private"
+      "others": "Created by others",
+      "mine": "My pages"
     },
     "columns": {
       "name": "Page name",
@@ -576,7 +592,8 @@
     "display": "Display",
     "search": "Search pages",
     "searchPlaceholder": "Search pages…",
-    "sourcePrivate": "Private",
+    "sourceRoot": "Workspace root",
+    "sourceUnavailable": "Parent page unavailable",
     "expand": "Expand “{title}”",
     "collapse": "Collapse “{title}”",
     "empty": "No pages yet",
@@ -589,6 +606,10 @@
     "homeTitle": "Workspace",
     "homeHint": "Pick a page in the sidebar or create a new one.",
     "listTitle": "Workspaces",
+    "loading": "Loading workspaces…",
+    "loadFailed": "Could not load workspaces.",
+    "createFailed": "Could not create the workspace.",
+    "welcomeFailed": "Could not create the welcome page.",
     "namePlaceholder": "New workspace name",
     "create": "Create",
     "role": "Role: {role}",
@@ -603,6 +624,9 @@
     "loadingDocument": "Loading document…",
     "loadFailed": "Could not load the document",
     "saveFailed": "Could not save the document",
+    "saveConflict": "This page changed elsewhere. Your edits are still here.",
+    "retrySave": "Retry saving document",
+    "discardDraft": "Discard document edits",
     "subPageFailed": "Could not create the page",
     "saving": "Saving document",
     "placeholder": "Press / for commands",

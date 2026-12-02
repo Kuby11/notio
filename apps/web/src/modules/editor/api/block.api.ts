@@ -1,89 +1,40 @@
+import { createGatewayClient } from '../../../shared/api/gateway-client';
+import type { TokenProvider } from '../../../shared/types';
 import type { BlockRepository } from '../types/ports';
-import type { Block } from '@notio/contracts';
 import { toBlock, toBlockList } from '../utils/mapper';
-import { HttpError, type TokenProvider } from '../../../shared/types';
-import { env } from '../../../shared/configs/env';
 
 export function createBlockRepositoryApi(accessToken: TokenProvider): BlockRepository {
-  const baseUrl = env.NEXT_PUBLIC_GATEWAY_URL;
-
-  async function authHeaders(): Promise<Record<string, string>> {
-    const token = await accessToken.execute();
-
-    if (token === null) {
-      throw new HttpError(401, 'Authorization required');
-    }
-
-    return { authorization: `Bearer ${token}` };
-  }
+  const { json, empty } = createGatewayClient(accessToken);
 
   return {
-    async listByPage(pageId: string) {
-      const headers = await authHeaders();
-      const response = await fetch(`${baseUrl}/api/pages/${pageId}/blocks`, { headers });
-
-      if (!response.ok) {
-        throw new HttpError(response.status, `Failed to load blocks: HTTP ${response.status}`);
-      }
-
-      return toBlockList(await response.json()).items;
+    async listByPage(pageId) {
+      return (await json(`/api/pages/${pageId}/blocks`, toBlockList)).items;
     },
 
-    async create(pageId: string, content: Block['content'], afterBlockId?: string) {
-      const headers = await authHeaders();
-      const response = await fetch(`${baseUrl}/api/blocks`, {
+    create(pageId, content, afterBlockId) {
+      return json('/api/blocks', toBlock, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify({ pageId, content, afterBlockId }),
       });
-
-      if (!response.ok) {
-        throw new HttpError(response.status, `Failed to create block: HTTP ${response.status}`);
-      }
-
-      return toBlock(await response.json());
     },
 
-    async update(id: string, content: Block['content']) {
-      const headers = await authHeaders();
-      const response = await fetch(`${baseUrl}/api/blocks/${id}`, {
+    update(id, content, expectedUpdatedAt) {
+      return json(`/api/blocks/${id}`, toBlock, {
         method: 'PATCH',
-        headers: { 'content-type': 'application/json', ...headers },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, expectedUpdatedAt }),
       });
-
-      if (!response.ok) {
-        throw new HttpError(response.status, `Failed to update block: HTTP ${response.status}`);
-      }
-
-      return toBlock(await response.json());
     },
 
-    async delete(id: string) {
-      const headers = await authHeaders();
-      const response = await fetch(`${baseUrl}/api/blocks/${id}`, {
-        method: 'DELETE',
-        headers,
-      });
-
-      if (!response.ok) {
-        throw new HttpError(response.status, `Failed to delete block: HTTP ${response.status}`);
-      }
+    delete(id, expectedUpdatedAt) {
+      const query = expectedUpdatedAt ? `?${new URLSearchParams({ expectedUpdatedAt })}` : '';
+      return empty(`/api/blocks/${id}${query}`, { method: 'DELETE' });
     },
 
-    async move(id: string, afterBlockId?: string) {
-      const headers = await authHeaders();
-      const response = await fetch(`${baseUrl}/api/blocks/${id}/move`, {
+    move(id, afterBlockId, expectedUpdatedAt) {
+      return json(`/api/blocks/${id}/move`, toBlock, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers },
-        body: JSON.stringify({ afterBlockId }),
+        body: JSON.stringify({ afterBlockId, expectedUpdatedAt }),
       });
-
-      if (!response.ok) {
-        throw new HttpError(response.status, `Failed to move block: HTTP ${response.status}`);
-      }
-
-      return toBlock(await response.json());
     },
   };
 }

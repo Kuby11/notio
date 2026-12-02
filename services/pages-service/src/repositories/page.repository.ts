@@ -2,9 +2,16 @@ import type { Bindings } from '../env';
 import type { Page, UpdatePageInput } from '@notio/contracts';
 import { PageSchema } from '@notio/contracts';
 import { createDb } from '@notio/db';
-import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
-import { pages, schema, type NewPageRow, type PageRow } from '../db/schema';
+import {
+  blocks,
+  pages,
+  schema,
+  type NewBlockRow,
+  type NewPageRow,
+  type PageRow,
+} from '../db/schema';
 
 /** Bounds between which to generate the new page's position. */
 export interface PositionBounds {
@@ -25,6 +32,7 @@ export interface ListChildrenFilter {
  * so hasChildren checks work even with `limit=100`.
  */
 const CHILD_QUERY_CHUNK_SIZE = 90;
+const BLOCK_INSERT_CHUNK_SIZE = 10;
 
 /** How many titles the search answers with: enough to scan, cheap to render. */
 const SEARCH_RESULT_LIMIT = 50;
@@ -111,6 +119,25 @@ export class PageRepository {
 
     if (!inserted) {
       throw new Error('D1 returned an empty result while inserting the page');
+    }
+
+    return this.toPage(inserted);
+  }
+
+  async createWithBlocks(page: NewPageRow, initialBlocks: NewBlockRow[]): Promise<Page> {
+    const insertPage = this.db.insert(pages).values(page).returning();
+    const insertBlocks = [];
+
+    // Keep every multi-row INSERT below D1's bound parameter limit.
+    for (let index = 0; index < initialBlocks.length; index += BLOCK_INSERT_CHUNK_SIZE) {
+      const batch = initialBlocks.slice(index, index + BLOCK_INSERT_CHUNK_SIZE);
+      insertBlocks.push(this.db.insert(blocks).values(batch));
+    }
+
+    const [[inserted]] = await this.db.batch([insertPage, ...insertBlocks]);
+
+    if (!inserted) {
+      throw new Error('The document batch did not return its new page');
     }
 
     return this.toPage(inserted);
@@ -329,7 +356,16 @@ export class PageRepository {
       changes.isLocked = patch.isLocked;
     }
 
-    const [updated] = await this.db.update(pages).set(changes).where(eq(pages.id, id)).returning();
+    const condition =
+      patch.expectedTitle === undefined
+        ? eq(pages.id, id)
+        : and(
+            eq(pages.id, id),
+            eq(pages.title, patch.expectedTitle),
+            eq(pages.isLocked, false),
+            eq(pages.isTrashed, false),
+          );
+    const [updated] = await this.db.update(pages).set(changes).where(condition).returning();
 
     return updated ? this.toPage(updated) : null;
   }
@@ -340,7 +376,10 @@ export class PageRepository {
    * even though the page row itself needs no patch.
    */
   async touch(id: string, updatedAt: string): Promise<void> {
-    await this.db.update(pages).set({ updatedAt }).where(eq(pages.id, id));
+    await this.db
+      .update(pages)
+      .set({ updatedAt })
+      .where(and(eq(pages.id, id), lt(pages.updatedAt, updatedAt)));
   }
 
   /** Move: changes parent and position atomically. */

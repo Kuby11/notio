@@ -8,7 +8,11 @@ interface PageTreeStatusProps {
  * Used only within the pages module.
  */
 export function PageTreeStatus({ children, tone = 'muted' }: PageTreeStatusProps) {
-  const className = tone === 'error' ? 'text-red-600' : 'text-neutral-400';
+  const className = tone === 'error' ? 'text-destructive' : 'text-muted-foreground';
 
-  return <p className={`px-2 py-1 text-xs ${className}`}>{children}</p>;
+  return (
+    <p role={tone === 'error' ? 'alert' : 'status'} className={`px-2 py-1 text-xs ${className}`}>
+      {children}
+    </p>
+  );
 }

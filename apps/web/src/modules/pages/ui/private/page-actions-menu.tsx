@@ -25,7 +25,10 @@ import {
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
-import { usePages } from '../../hooks/use-pages';
+import { toast } from '@/shared/ui/toast';
+import { useDuplicatePage } from '../../hooks/use-duplicate-page';
+import { useRenamePage } from '../../hooks/use-rename-page';
+import { useUpdatePage } from '../../hooks/use-update-page';
 import { normalizePageTitle } from '../../utils/page';
 import type { Page } from '@notio/contracts';
 
@@ -65,56 +68,54 @@ export function PageActionsMenu({
   const tCommon = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
-  const { duplicatePage, renamePage, trashPage, toggleFavorite, updatePage } = usePages(
-    workspaceId,
-    page.id,
-    'tree',
-    { enabled: false },
-  );
-  const [, setMenuOpen] = useState(false);
+  const duplicatePage = useDuplicatePage();
+  const renamePage = useRenamePage();
+  const updatePage = useUpdatePage();
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState(page.title);
 
-  function submitRename(): void {
+  async function submitRename(): Promise<void> {
     const next = normalizePageTitle(renameValue, tCommon('untitled'));
 
-    if (next !== page.title) {
-      renamePage.mutate({ id: page.id, workspaceId, title: next });
+    try {
+      if (next !== page.title) {
+        await renamePage.mutateAsync({ id: page.id, workspaceId, title: next });
+      }
+      setRenameOpen(false);
+    } catch {
+      showActionError();
     }
+  }
 
-    setRenameOpen(false);
+  function showActionError(): void {
+    toast(tSidebar('pageActionFailed'));
   }
 
   /** Trashing the open page must leave it immediately: the route is read-only in trash. */
   async function moveToTrash(): Promise<void> {
     try {
-      await trashPage.mutateAsync({ id: page.id, workspaceId });
+      await updatePage.mutateAsync({
+        id: page.id,
+        workspaceId,
+        patch: { isTrashed: true },
+      });
 
       if (pathname === `/workspaces/${workspaceId}/${page.id}`) {
         router.push(`/workspaces/${workspaceId}`);
       }
     } catch {
-      // The page stays open and editable when the move fails.
+      showActionError();
     }
   }
 
   return (
     <>
-      <DropdownMenu
-        onOpenChange={(open) => {
-          setMenuOpen(open);
-          onOpenChange?.(open);
-        }}
-      >
+      <DropdownMenu onOpenChange={onOpenChange}>
         <DropdownMenuTrigger
           render={
-            <button
-              type="button"
-              aria-label={tSidebar('pageMenu')}
-              className="rounded p-1 text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
-            >
-              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-            </button>
+            <Button type="button" variant="ghost" size="icon-xs" aria-label={tSidebar('pageMenu')}>
+              <MoreHorizontal aria-hidden="true" />
+            </Button>
           }
         />
         <DropdownMenuContent align={align} className="w-48!">
@@ -127,15 +128,21 @@ export function PageActionsMenu({
           <DropdownMenuItem
             className="text-xs"
             onClick={() =>
-              toggleFavorite.mutate({ id: page.id, workspaceId, isFavorite: !page.isFavorite })
+              updatePage.mutate(
+                { id: page.id, workspaceId, patch: { isFavorite: !page.isFavorite } },
+                { onError: showActionError },
+              )
             }
+            disabled={updatePage.isPending}
           >
             {page.isFavorite ? <StarOff aria-hidden="true" /> : <Star aria-hidden="true" />}
             {page.isFavorite ? t('favoriteRemove') : t('favoriteAdd')}
           </DropdownMenuItem>
           <DropdownMenuItem
             className="text-xs"
-            onClick={() => duplicatePage.mutate({ id: page.id, workspaceId })}
+            onClick={() =>
+              duplicatePage.mutate({ id: page.id, workspaceId }, { onError: showActionError })
+            }
             disabled={duplicatePage.isPending}
           >
             <Copy aria-hidden="true" />
@@ -161,11 +168,10 @@ export function PageActionsMenu({
             <DropdownMenuItem
               className="text-xs"
               onClick={() =>
-                updatePage.mutate({
-                  id: page.id,
-                  workspaceId,
-                  patch: { isLocked: !page.isLocked },
-                })
+                updatePage.mutate(
+                  { id: page.id, workspaceId, patch: { isLocked: !page.isLocked } },
+                  { onError: showActionError },
+                )
               }
               disabled={updatePage.isPending}
             >
@@ -177,7 +183,7 @@ export function PageActionsMenu({
           <DropdownMenuItem
             className="text-xs"
             variant="destructive"
-            disabled={trashPage.isPending}
+            disabled={updatePage.isPending}
             onClick={() => {
               void moveToTrash();
             }}
@@ -197,8 +203,12 @@ export function PageActionsMenu({
             value={renameValue}
             onChange={(event) => setRenameValue(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                submitRename();
+              if (
+                event.key === 'Enter' &&
+                !event.nativeEvent.isComposing &&
+                !renamePage.isPending
+              ) {
+                void submitRename();
               }
             }}
             aria-label={tRename('inputLabel')}
@@ -207,7 +217,9 @@ export function PageActionsMenu({
             <Button variant="outline" onClick={() => setRenameOpen(false)}>
               {tCommon('cancel')}
             </Button>
-            <Button onClick={submitRename}>{tRename('submit')}</Button>
+            <Button disabled={renamePage.isPending} onClick={() => void submitRename()}>
+              {tRename('submit')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

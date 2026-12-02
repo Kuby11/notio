@@ -1,6 +1,6 @@
 'use client';
 
-import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
+import { NodeViewWrapper, useEditorState, type ReactNodeViewProps } from '@tiptap/react';
 import { FileText, Link, Loader2, Upload } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
@@ -207,6 +207,10 @@ function stopNativeEvents(element: HTMLSpanElement | null): () => void {
 }
 
 export function ImageView({ node, editor, updateAttributes }: ReactNodeViewProps) {
+  const isEditable = useEditorState({
+    editor,
+    selector: ({ editor: currentEditor }) => currentEditor.isEditable,
+  });
   const t = useTranslations('editor.media');
   const tResize = useTranslations('editor.imageResize');
   const { fileId, url } = mediaStateOf(node);
@@ -365,6 +369,10 @@ export function ImageView({ node, editor, updateAttributes }: ReactNodeViewProps
 
   /** Keyboard resize: arrow keys change the percentage in steps of 5. */
   function resizeByKeyboard(event: React.KeyboardEvent, side: 'left' | 'right'): void {
+    if (!editor.isEditable) {
+      return;
+    }
+
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
       return;
     }
@@ -493,19 +501,20 @@ export function ImageView({ node, editor, updateAttributes }: ReactNodeViewProps
             setLightboxOpen(true);
           }}
         />
-        {(['left', 'right'] as const).map((side) => (
-          <span
-            key={side}
-            ref={stopNativeEvents}
-            role="button"
-            tabIndex={0}
-            aria-label={side === 'right' ? tResize('resize') : tResize('resizeOther')}
-            title={tResize('hint')}
-            onPointerDown={(event) => startResize(event, side)}
-            onKeyDown={(event) => resizeByKeyboard(event, side)}
-            className={`notio-image-resize-handle notio-image-resize-handle--${side}`}
-          />
-        ))}
+        {isEditable &&
+          (['left', 'right'] as const).map((side) => (
+            <span
+              key={side}
+              ref={stopNativeEvents}
+              role="button"
+              tabIndex={0}
+              aria-label={side === 'right' ? tResize('resize') : tResize('resizeOther')}
+              title={tResize('hint')}
+              onPointerDown={(event) => startResize(event, side)}
+              onKeyDown={(event) => resizeByKeyboard(event, side)}
+              className={`notio-image-resize-handle notio-image-resize-handle--${side}`}
+            />
+          ))}
         {resizing ? (
           <span className="notio-image-size-tooltip">
             {fullWidth
@@ -519,8 +528,10 @@ export function ImageView({ node, editor, updateAttributes }: ReactNodeViewProps
       <input
         type="text"
         value={caption}
+        readOnly={!isEditable}
+        aria-label={t('captionOptional')}
         placeholder={t('captionOptional')}
-        onChange={(event) => updateAttributes({ caption: event.target.value })}
+        onChange={(event) => editor.isEditable && updateAttributes({ caption: event.target.value })}
         className="notio-media-caption"
         {...inputStopEvents}
       />
@@ -540,6 +551,10 @@ export function ImageView({ node, editor, updateAttributes }: ReactNodeViewProps
 }
 
 export function VideoView({ node, editor, updateAttributes }: ReactNodeViewProps) {
+  const isEditable = useEditorState({
+    editor,
+    selector: ({ editor: currentEditor }) => currentEditor.isEditable,
+  });
   const t = useTranslations('editor.media');
   const { fileId, url } = mediaStateOf(node);
   const caption = typeof node.attrs['caption'] === 'string' ? node.attrs['caption'] : '';
@@ -568,8 +583,10 @@ export function VideoView({ node, editor, updateAttributes }: ReactNodeViewProps
       <input
         type="text"
         value={caption}
+        readOnly={!isEditable}
+        aria-label={t('captionOptional')}
         placeholder={t('captionOptional')}
-        onChange={(event) => updateAttributes({ caption: event.target.value })}
+        onChange={(event) => editor.isEditable && updateAttributes({ caption: event.target.value })}
         className="notio-media-caption"
         {...inputStopEvents}
       />

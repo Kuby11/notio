@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Block, BlockContent } from '@notio/contracts';
 import type { EditorBlockContent } from './block';
-import { contentEquals, planAutosave, planMoves } from './autosave';
+import {
+  checkAutosavePlan,
+  contentEquals,
+  DocumentSaveConflict,
+  planAutosave,
+  planMoves,
+} from './autosave';
 
 const PAGE_ID = '00000000-0000-4000-8000-000000000001';
 const PARAGRAPH_ID = '00000000-0000-4000-8000-000000000101';
@@ -152,5 +158,65 @@ describe('planMoves', () => {
     expect(planMoves([PARAGRAPH_ID, NEW_ID, TODO_ID], [PARAGRAPH_ID, TODO_ID, NEW_ID])).toEqual([
       { id: TODO_ID, afterBlockId: NEW_ID },
     ]);
+  });
+});
+
+describe('checkAutosavePlan', () => {
+  const first = block(PARAGRAPH_ID, 'a0', { type: 'paragraph', content: 'First' });
+  const second = block(HEADING_ID, 'a1', { type: 'paragraph', content: 'Second' });
+  const baseline = [first, second];
+  const localEdit: BlockContent = { type: 'paragraph', content: 'Local edit' };
+  const remote = {
+    ...first,
+    content: { type: 'paragraph', content: 'Remote edit' },
+  } satisfies Block;
+
+  it('allows a deletion that has already happened', () => {
+    const plan = planAutosave(baseline, [entry(second.id, second.content)]);
+    expect(() => checkAutosavePlan(plan, baseline, [second], false)).not.toThrow();
+  });
+
+  it('protects an edited block from a stale deletion', () => {
+    const plan = planAutosave(baseline, [entry(second.id, second.content)]);
+    expect(() => checkAutosavePlan(plan, baseline, [remote, second], false)).toThrow(
+      DocumentSaveConflict,
+    );
+  });
+
+  it('rejects changing a block that was removed remotely', () => {
+    const plan = planAutosave(baseline, [
+      entry(first.id, localEdit),
+      entry(second.id, second.content),
+    ]);
+    expect(() => checkAutosavePlan(plan, baseline, [second], false)).toThrow(DocumentSaveConflict);
+  });
+
+  it('accepts an edit that already reached the server before a response was lost', () => {
+    const plan = planAutosave(baseline, [
+      entry(first.id, localEdit),
+      entry(second.id, second.content),
+    ]);
+    expect(() =>
+      checkAutosavePlan(plan, baseline, [{ ...first, content: localEdit }, second], false),
+    ).not.toThrow();
+  });
+
+  it('lets a local reorder preserve an unrelated remote insertion', () => {
+    const inserted = block(NEW_ID, 'a0V', { type: 'paragraph', content: 'Inserted remotely' });
+    const plan = planAutosave(baseline, [
+      entry(second.id, second.content),
+      entry(first.id, first.content),
+    ]);
+    expect(() => checkAutosavePlan(plan, baseline, [first, inserted, second], true)).not.toThrow();
+  });
+
+  it('detects a concurrent reorder instead of overwriting it', () => {
+    const plan = planAutosave(baseline, [
+      entry(second.id, second.content),
+      entry(first.id, first.content),
+    ]);
+    expect(() => checkAutosavePlan(plan, baseline, [second, first], true)).toThrow(
+      DocumentSaveConflict,
+    );
   });
 });

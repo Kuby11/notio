@@ -89,20 +89,37 @@ export class BlockService {
     return this.blocks.listByPage(pageId);
   }
 
-  async updateBlock(id: string, patch: UpdateBlockInput, actorId: string): Promise<Block> {
+  private async writableBlock(id: string, expectedUpdatedAt?: string): Promise<Block> {
     const block = await this.blocks.findById(id);
 
     if (!block) {
+      if (expectedUpdatedAt !== undefined) {
+        throw new ConflictError('The block was removed before this edit was saved');
+      }
       throw new NotFoundError('Block not found');
     }
 
     await this.assertPageWritable(block.pageId);
 
-    const now = this.now();
-    const updated = await this.blocks.updateById(id, patch, now, actorId);
+    if (expectedUpdatedAt !== undefined && block.updatedAt !== expectedUpdatedAt) {
+      throw new ConflictError('The block changed since it was loaded');
+    }
+    return block;
+  }
 
+  private nextRevision(block: Block): string {
+    // A write must always advance the token even when two calls share a clock tick.
+    return new Date(
+      Math.max(this.clock().getTime(), Date.parse(block.updatedAt) + 1),
+    ).toISOString();
+  }
+
+  async updateBlock(id: string, patch: UpdateBlockInput, actorId: string): Promise<Block> {
+    const block = await this.writableBlock(id, patch.expectedUpdatedAt);
+    const now = this.nextRevision(block);
+    const updated = await this.blocks.updateById(id, patch, now, actorId, block.updatedAt);
     if (!updated) {
-      throw new NotFoundError('Block not found');
+      throw new ConflictError('The block changed before this edit was saved');
     }
 
     await this.touchPage(block.pageId, now);
@@ -110,27 +127,17 @@ export class BlockService {
     return updated;
   }
 
-  async deleteBlock(id: string): Promise<void> {
-    const block = await this.blocks.findById(id);
-
-    if (!block) {
-      throw new NotFoundError('Block not found');
+  async deleteBlock(id: string, expectedUpdatedAt?: string): Promise<void> {
+    const block = await this.writableBlock(id, expectedUpdatedAt);
+    if (!(await this.blocks.deleteById(id, block.updatedAt))) {
+      throw new ConflictError('The block changed before it could be removed');
     }
 
-    await this.assertPageWritable(block.pageId);
-
-    await this.blocks.deleteById(id);
-    await this.touchPage(block.pageId, this.now());
+    await this.touchPage(block.pageId, this.nextRevision(block));
   }
 
-  async moveBlock(id: string, afterBlockId?: string): Promise<Block> {
-    const block = await this.blocks.findById(id);
-
-    if (!block) {
-      throw new NotFoundError('Block not found');
-    }
-
-    await this.assertPageWritable(block.pageId);
+  async moveBlock(id: string, afterBlockId?: string, expectedUpdatedAt?: string): Promise<Block> {
+    const block = await this.writableBlock(id, expectedUpdatedAt);
 
     let before: string | null = null;
     let after: string | null = null;
@@ -157,10 +164,15 @@ export class BlockService {
       }
     }
 
-    const updated = await this.blocks.moveById(id, generateKeyBetween(before, after), this.now());
+    const updated = await this.blocks.moveById(
+      id,
+      generateKeyBetween(before, after),
+      this.nextRevision(block),
+      block.updatedAt,
+    );
 
     if (!updated) {
-      throw new NotFoundError('Block not found');
+      throw new ConflictError('The block changed before it could be moved');
     }
 
     await this.touchPage(block.pageId, updated.updatedAt);

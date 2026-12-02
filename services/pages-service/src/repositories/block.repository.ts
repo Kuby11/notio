@@ -1,4 +1,4 @@
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import {
   BlockSchema,
   type Block,
@@ -72,6 +72,7 @@ export class BlockRepository {
     patch: UpdateBlockInput,
     updatedAt: string,
     updatedBy: string,
+    expectedUpdatedAt: string,
   ): Promise<Block | null> {
     const changes: Partial<typeof blocks.$inferInsert> = { updatedAt, updatedBy };
 
@@ -83,14 +84,18 @@ export class BlockRepository {
     const [updated] = await this.db
       .update(blocks)
       .set(changes)
-      .where(eq(blocks.id, id))
+      .where(and(eq(blocks.id, id), eq(blocks.updatedAt, expectedUpdatedAt)))
       .returning();
 
     return updated ? this.toBlock(updated) : null;
   }
 
-  async deleteById(id: string): Promise<void> {
-    await this.db.delete(blocks).where(eq(blocks.id, id));
+  async deleteById(id: string, expectedUpdatedAt: string): Promise<boolean> {
+    const [deleted] = await this.db
+      .delete(blocks)
+      .where(and(eq(blocks.id, id), eq(blocks.updatedAt, expectedUpdatedAt)))
+      .returning({ id: blocks.id });
+    return deleted !== undefined;
   }
 
   /** Bounds for the new position: last block + null (insert at the end). */
@@ -105,11 +110,16 @@ export class BlockRepository {
     return row ? this.toBlock(row) : null;
   }
 
-  async moveById(id: string, position: string, updatedAt: string): Promise<Block | null> {
+  async moveById(
+    id: string,
+    position: string,
+    updatedAt: string,
+    expectedUpdatedAt: string,
+  ): Promise<Block | null> {
     const [updated] = await this.db
       .update(blocks)
       .set({ position, updatedAt })
-      .where(eq(blocks.id, id))
+      .where(and(eq(blocks.id, id), eq(blocks.updatedAt, expectedUpdatedAt)))
       .returning();
 
     return updated ? this.toBlock(updated) : null;

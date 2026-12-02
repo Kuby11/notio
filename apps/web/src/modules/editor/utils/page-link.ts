@@ -1,5 +1,4 @@
 import type { Page } from '@notio/contracts';
-import type { Editor } from '@tiptap/react';
 
 /**
  * Bridge to the React layer for blocks that need page data (page link,
@@ -13,11 +12,6 @@ import type { Editor } from '@tiptap/react';
  */
 export interface PagesPortLike {
   getPage(pageId: string, workspaceId: string): Promise<Page>;
-  listChildren(
-    workspaceId: string,
-    parentId: string | null,
-    includeTrashed: boolean,
-  ): Promise<Page[]>;
 }
 
 export interface PageLinkBridge {
@@ -54,37 +48,6 @@ export function pageLinkBridge(editor: object): PageLinkBridge {
   return bridges.get(editor) ?? NOOP_BRIDGE;
 }
 
-/** Depth limit for walking the page tree in the picker dialog. */
-const LIST_PAGES_MAX_DEPTH = 4;
-
-/** Flat list of workspace pages: roots, then children down to depth 4. */
-export async function collectWorkspacePages(
-  pages: PagesPortLike,
-  workspaceId: string,
-): Promise<Page[]> {
-  const result: Page[] = [];
-
-  const walk = async (parentId: string | null, depth: number): Promise<void> => {
-    if (depth > LIST_PAGES_MAX_DEPTH) {
-      return;
-    }
-
-    const children = await pages.listChildren(workspaceId, parentId, false);
-
-    for (const page of children) {
-      result.push(page);
-
-      if (page.hasChildren === true) {
-        await walk(page.id, depth + 1);
-      }
-    }
-  };
-
-  await walk(null, 0);
-
-  return result;
-}
-
 /** Ancestor chain of a page: [root, …, parent] without the page itself. */
 export async function pageBreadcrumbChain(
   pages: PagesPortLike,
@@ -102,6 +65,3 @@ export async function pageBreadcrumbChain(
 
   return chain;
 }
-
-/** Editor type for the bridges: used only as a WeakMap key. */
-export type PageLinkEditor = Editor;

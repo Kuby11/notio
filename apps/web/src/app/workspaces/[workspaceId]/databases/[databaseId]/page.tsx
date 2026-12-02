@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import { AppLayout } from '@/core/ui/app-layout';
 import { fetchDatabaseTitle } from '@/shared/server/metadata';
 import { DatabasePageView } from './database-page-view';
 
@@ -22,15 +21,13 @@ export default async function DatabasePage({
   params: Promise<{ workspaceId: string; databaseId: string }>;
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
-  const { workspaceId, databaseId } = await params;
+  const { databaseId } = await params;
   const query = await searchParams;
   const view = typeof query.view === 'string' ? query.view : undefined;
 
   return (
-    <AppLayout workspaceId={workspaceId}>
-      <div className="pt-6">
-        <DatabasePageView databaseId={databaseId} initialViewId={view} />
-      </div>
-    </AppLayout>
+    <div className="pt-6">
+      <DatabasePageView databaseId={databaseId} initialViewId={view} />
+    </div>
   );
 }

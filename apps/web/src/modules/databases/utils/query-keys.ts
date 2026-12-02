@@ -8,5 +8,6 @@ export const databaseKeys = {
   details: () => [...databaseKeys.all, 'detail'] as const,
   detail: (id: string) => [...databaseKeys.details(), id] as const,
   rows: (databaseId: string) => [...databaseKeys.detail(databaseId), 'rows'] as const,
+  updateRow: (databaseId: string) => [...databaseKeys.rows(databaseId), 'update'] as const,
   views: (databaseId: string) => [...databaseKeys.detail(databaseId), 'views'] as const,
 };

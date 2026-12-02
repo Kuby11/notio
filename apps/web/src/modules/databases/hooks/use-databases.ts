@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   CalculationType,
@@ -27,10 +27,41 @@ import {
 import { useContainer } from '../../../core/container';
 import { databaseKeys } from '../utils/query-keys';
 
+interface RowUpdate {
+  id: string;
+  input: UpdateRowInput;
+}
+
+function applyRowUpdates(rows: DatabaseRow[], updates: RowUpdate[]): DatabaseRow[] {
+  if (updates.length === 0) return rows;
+
+  const updatedRows = new Map(rows.map((row) => [row.id, row]));
+  for (const { id, input } of updates) {
+    const row = updatedRows.get(id);
+    if (!row) continue;
+
+    updatedRows.set(id, {
+      ...row,
+      title: input.title ?? row.title,
+      properties:
+        input.propertyPatch === undefined
+          ? (input.properties ?? row.properties)
+          : { ...row.properties, ...input.propertyPatch },
+      isTrashed: input.isTrashed ?? row.isTrashed,
+    });
+  }
+
+  return Array.from(updatedRows.values());
+}
+
 /**
  * Facade hook for the databases module (orchestrates server data, view filters, sorts, grouping).
  */
-export function useDatabases(databaseId: string, initialViewId?: string) {
+export function useDatabases(
+  databaseId: string,
+  initialViewId?: string,
+  onRowSaveError?: () => void,
+) {
   const { databases } = useContainer();
   const queryClient = useQueryClient();
 
@@ -54,6 +85,16 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
     queryFn: () => databases.getRows(databaseId),
     staleTime: 10_000,
   });
+  const rowUpdateKey = databaseKeys.updateRow(databaseId);
+  const pendingRowUpdates = useMutationState({
+    filters: { mutationKey: rowUpdateKey, exact: true, status: 'pending' },
+    select: (mutation) => mutation.state.variables as RowUpdate,
+  });
+  // Failed updates disappear from this projection without restoring a stale row list.
+  const rawRows = useMemo(
+    () => applyRowUpdates(rowsQuery.data ?? [], pendingRowUpdates),
+    [rowsQuery.data, pendingRowUpdates],
+  );
 
   const viewsQuery = useQuery({
     queryKey: databaseKeys.views(databaseId),
@@ -73,7 +114,6 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
 
   // Process rows: apply active view filters & sorts
   const processedRows = useMemo<DatabaseRow[]>(() => {
-    const rawRows = rowsQuery.data ?? [];
     const properties = databaseQuery.data?.properties ?? [];
     if (!activeView) {
       return rawRows;
@@ -81,7 +121,7 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
 
     const filtered = filterRows(rawRows, activeView.filter, properties);
     return sortRows(filtered, activeView.sorts, properties);
-  }, [rowsQuery.data, databaseQuery.data?.properties, activeView]);
+  }, [rawRows, databaseQuery.data?.properties, activeView]);
 
   // Grouped rows for Kanban Board or grouped table
   const groups = useMemo(() => {
@@ -128,38 +168,20 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
   });
 
   const updateRowMutation = useMutation({
-    mutationFn: ({ id, input }: { id: string; input: UpdateRowInput }) =>
-      databases.updateRow(id, input),
-    onMutate: async ({ id, input }) => {
-      await queryClient.cancelQueries({ queryKey: databaseKeys.rows(databaseId) });
-      const previousRows = queryClient.getQueryData<DatabaseRow[]>(databaseKeys.rows(databaseId));
-
-      queryClient.setQueryData<DatabaseRow[]>(databaseKeys.rows(databaseId), (old = []) =>
-        old.map((r) =>
-          r.id === id
-            ? {
-                ...r,
-                title: input.title !== undefined ? input.title : r.title,
-                properties:
-                  input.properties !== undefined
-                    ? { ...r.properties, ...input.properties }
-                    : r.properties,
-              }
-            : r,
-        ),
-      );
-
-      return { previousRows };
-    },
-    onError: (_err, _variables, context) => {
-      if (context?.previousRows) {
-        queryClient.setQueryData(databaseKeys.rows(databaseId), context.previousRows);
-      }
-    },
+    mutationKey: rowUpdateKey,
+    scope: { id: `database-row-updates:${databaseId}` },
+    mutationFn: ({ id, input }: RowUpdate) => databases.updateRow(id, input),
+    onMutate: () => queryClient.cancelQueries({ queryKey: databaseKeys.rows(databaseId) }),
+    onError: () => onRowSaveError?.(),
     onSuccess: (updatedRow) => {
       queryClient.setQueryData<DatabaseRow[]>(databaseKeys.rows(databaseId), (old = []) =>
         old.map((r) => (r.id === updatedRow.id ? updatedRow : r)),
       );
+    },
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: rowUpdateKey, exact: true }) === 1) {
+        void queryClient.invalidateQueries({ queryKey: databaseKeys.rows(databaseId) });
+      }
     },
   });
 
@@ -185,6 +207,7 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
   });
 
   const updateViewMutation = useMutation({
+    scope: { id: `database-view-updates:${databaseId}` },
     mutationFn: ({ id, input }: { id: string; input: UpdateViewInput }) =>
       databases.updateView(id, input),
     onSuccess: (updatedView) => {
@@ -421,11 +444,9 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
 
   const moveCard = (row: DatabaseRow, targetGroupId: string) => {
     if (!activeView?.groupBy) return;
-    const updatedProps = moveRowBetweenGroups(row, activeView.groupBy, targetGroupId);
-    updateRowMutation.mutate({
-      id: row.id,
-      input: { properties: updatedProps },
-    });
+    const { propertyId } = activeView.groupBy;
+    const properties = moveRowBetweenGroups(row, activeView.groupBy, targetGroupId);
+    updateCell(row, propertyId, properties[propertyId] ?? null);
   };
 
   const updateCell = (row: DatabaseRow, propertyId: string, value: PropertyValue | null) => {
@@ -438,10 +459,7 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
       updateRowMutation.mutate({
         id: row.id,
         input: {
-          properties: {
-            ...row.properties,
-            [propertyId]: value,
-          },
+          propertyPatch: { [propertyId]: value },
         },
       });
     }
@@ -481,7 +499,7 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
   return {
     database: databaseQuery.data,
     rows: processedRows,
-    rawRows: rowsQuery.data ?? [],
+    rawRows,
     views: viewsQuery.data ?? [],
     activeView,
     groups,
@@ -496,6 +514,7 @@ export function useDatabases(databaseId: string, initialViewId?: string) {
     deleteRow: deleteRowMutation.mutate,
     createView: createViewMutation.mutate,
     updateView: updateViewMutation.mutate,
+    saveView: updateViewMutation.mutateAsync,
     duplicateView,
     deleteView,
     updateCell,

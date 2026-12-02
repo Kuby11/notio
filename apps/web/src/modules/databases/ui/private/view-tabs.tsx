@@ -1,5 +1,6 @@
 'use client';
 
+import { Tabs } from '@base-ui/react/tabs';
 import type { DatabaseView, DatabaseViewType } from '@notio/contracts';
 import {
   BarChart3,
@@ -46,7 +47,6 @@ import { CHART_VIEW_TYPES, VIEW_TYPE_KEYS } from '../../utils/view-types';
 export interface ViewTabsProps {
   views: DatabaseView[];
   activeViewId: string | null;
-  onSelectView: (viewId: string) => void;
   onAddView: (type: DatabaseViewType, name: string) => void;
   onRenameView: (viewId: string, name: string) => void;
   onDuplicateView: (view: DatabaseView, name: string) => void;
@@ -78,18 +78,9 @@ const ADD_GROUPS: {
   { key: 'charts', types: CHART_VIEW_TYPES },
 ];
 
-/**
- * Database view tabs.
- *
- * A tab both selects the view and opens its actions (rename, duplicate,
- * delete), as the tab itself is the view's only handle. New views come from
- * one "+" popover: tables, boards, list/gallery/calendar layouts and all chart
- * variants, instead of separate buttons per type.
- */
 export function ViewTabs({
   views,
   activeViewId,
-  onSelectView,
   onAddView,
   onRenameView,
   onDuplicateView,
@@ -98,9 +89,7 @@ export function ViewTabs({
 }: ViewTabsProps) {
   const t = useTranslations('databases.views');
   const [addOpen, setAddOpen] = useState(false);
-  // The view whose actions menu is open: only the active tab has one, so a
-  // click on another tab switches the view instead of opening a menu.
-  const [menuViewId, setMenuViewId] = useState<string | null>(null);
+  const activeView = views.find((view) => view.id === activeViewId);
   const [renaming, setRenaming] = useState<DatabaseView | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deleting, setDeleting] = useState<DatabaseView | null>(null);
@@ -145,74 +134,68 @@ export function ViewTabs({
 
   return (
     <div className="border-border bg-background/50 flex items-center justify-between border-b px-3 py-1">
-      <div
-        role="tablist"
-        aria-label={t('tablistLabel')}
-        className="flex min-w-0 items-center gap-1 overflow-x-auto"
-      >
-        {views.map((view) => {
-          const isActive = view.id === activeViewId;
-          const Icon = VIEW_ICONS[view.type];
+      <div className="flex min-w-0 items-center gap-1">
+        <Tabs.List aria-label={t('tablistLabel')} className="flex min-w-0 gap-1 overflow-x-auto">
+          {views.map((view) => {
+            const Icon = VIEW_ICONS[view.type];
 
-          return (
-            <DropdownMenu
-              key={view.id}
-              open={isActive && menuViewId === view.id}
-              onOpenChange={(open) => {
-                if (open && !isActive) {
-                  onSelectView(view.id);
-                  return;
-                }
-
-                setMenuViewId(open ? view.id : null);
-              }}
-            >
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => onSelectView(view.id)}
-                    className={cn(
-                      'flex shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1.5 text-xs font-medium transition-colors',
-                      isActive
-                        ? 'bg-muted text-foreground border-border/50 shadow-2xs font-semibold'
-                        : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground',
-                    )}
-                  />
-                }
+            return (
+              <Tabs.Tab
+                key={view.id}
+                value={view.id}
+                className={cn(
+                  'flex shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1.5 text-xs font-medium transition-colors',
+                  'text-muted-foreground hover:bg-muted/40 hover:text-foreground',
+                  'data-active:bg-muted data-active:text-foreground data-active:border-border/50 data-active:font-semibold data-active:shadow-2xs',
+                )}
               >
                 <Icon className="size-3.5" aria-hidden="true" />
                 <span className="max-w-40 truncate">{view.name}</span>
-                <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-48!">
-                <DropdownMenuItem className="text-xs" onClick={() => beginRename(view)}>
-                  <Pencil aria-hidden="true" />
-                  {t('rename')}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="text-xs"
-                  onClick={() => onDuplicateView(view, t('duplicateName', { name: view.name }))}
-                >
-                  <Copy aria-hidden="true" />
-                  {t('duplicate')}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-xs"
-                  variant="destructive"
-                  disabled={views.length <= 1}
-                  onClick={() => setDeleting(view)}
-                >
-                  <Trash2 aria-hidden="true" />
-                  {t('delete')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          );
-        })}
+              </Tabs.Tab>
+            );
+          })}
+        </Tabs.List>
+
+        {activeView ? (
+          <DropdownMenu key={activeView.id}>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t('viewActions', { name: activeView.name })}
+                />
+              }
+            >
+              <ChevronDown aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48!">
+              <DropdownMenuItem className="text-xs" onClick={() => beginRename(activeView)}>
+                <Pencil aria-hidden="true" />
+                {t('rename')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-xs"
+                onClick={() =>
+                  onDuplicateView(activeView, t('duplicateName', { name: activeView.name }))
+                }
+              >
+                <Copy aria-hidden="true" />
+                {t('duplicate')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-xs"
+                variant="destructive"
+                disabled={views.length <= 1}
+                onClick={() => setDeleting(activeView)}
+              >
+                <Trash2 aria-hidden="true" />
+                {t('delete')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
 
         <div className="border-border/40 ml-1 flex items-center border-l pl-2">
           <Popover open={addOpen} onOpenChange={setAddOpen}>

@@ -1,196 +1,172 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { ChevronRight, Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { cn } from 'cn';
-import { usePages } from '../../hooks/use-pages';
+import type { Page } from '@notio/contracts';
+import { Button } from '@/shared/ui/button';
+import { useCreatePageAndNavigate } from '../../hooks/use-create-page-and-navigate';
+import { usePageChildren } from '../../hooks/use-page-children';
+import { usePageTreeExpansion } from '../../hooks/use-page-tree-expansion';
 import { PageActionsMenu } from '../private/page-actions-menu';
 import { PageTreeStatus } from '../private/page-tree-status';
-import type { Page } from '@notio/contracts';
 
 interface PageTreeProps {
   workspaceId: string;
-  parentId?: string | null;
-  depth?: number;
-  /** Extra `<li>` rows (databases) for one tree level, alongside pages. */
-  extras?: (parentId: string | null, depth: number) => React.ReactNode;
-  /** Whether a level has extra rows — keeps the expand control visible for DB-only pages. */
+  /** Database rows that share a navigation level with the page rows. */
+  extras?: (parentId: string | null, depth: number) => ReactNode;
   hasExtras?: (parentId: string | null) => boolean;
 }
 
-/** The root-level "Add new" row: a muted pill, as in the Notion sidebar. */
-const ADD_ROW_CLASS =
-  'mt-0.5 flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-neutral-500 transition-colors hover:bg-neutral-100/80 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-100';
-
-/**
- * Recursive page tree.
- *
- * The component is only responsible for UI: expanding nodes, data and operations
- * come from the single facade hook `usePages`. Store state
- * and network calls do not leak outside the component.
- */
-export function PageTree({
-  workspaceId,
-  parentId = null,
-  depth = 0,
-  extras,
-  hasExtras,
-}: PageTreeProps) {
+export function PageTree(props: PageTreeProps) {
   const t = useTranslations('sidebar');
-  const router = useRouter();
-  const { expanded, toggle, children, createPage } = usePages(workspaceId, parentId);
-
-  if (children.isPending) {
-    return <PageTreeStatus>{t('loading')}</PageTreeStatus>;
-  }
-
-  if (children.isError) {
-    return <PageTreeStatus tone="error">{t('loadFailed')}</PageTreeStatus>;
-  }
-
-  const items = children.data ?? [];
-  const levelHasExtras = hasExtras?.(parentId) ?? false;
-
-  // Nested levels without children render nothing; the root level keeps its
-  // empty state and the "Add new" row, so the first page can be created here.
-  if (items.length === 0 && depth > 0 && !levelHasExtras) {
-    return null;
-  }
-
-  async function addRootPage(): Promise<void> {
-    const created = await createPage.mutateAsync({
-      workspaceId,
-      parentId: null,
-      title: '',
-    });
-
-    router.push(`/workspaces/${workspaceId}/${created.id}`);
-  }
+  const { createPageAndNavigate, isPending } = useCreatePageAndNavigate();
 
   return (
     <>
-      {items.length === 0 && depth === 0 ? <PageTreeStatus>{t('noPages')}</PageTreeStatus> : null}
-
-      {items.length > 0 || levelHasExtras ? (
-        <ul className="space-y-0.5" role="tree" aria-label={t('pages')}>
-          {items.map((page) => (
-            <PageTreeNode
-              key={page.id}
-              page={page}
-              workspaceId={workspaceId}
-              depth={depth}
-              expanded={expanded[page.id] ?? false}
-              extras={extras}
-              hasExtras={hasExtras}
-              onToggle={() => toggle(page.id)}
-            />
-          ))}
-          {extras ? extras(parentId, depth) : null}
-        </ul>
-      ) : null}
-
-      {depth === 0 ? (
-        <button
-          type="button"
-          disabled={createPage.isPending}
-          onClick={() => {
-            void addRootPage();
-          }}
-          className={ADD_ROW_CLASS}
-        >
-          <Plus className="size-4 shrink-0" aria-hidden="true" />
-          {t('addNew')}
-        </button>
-      ) : null}
+      <PageBranch {...props} parentId={null} depth={0} />
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={isPending}
+        onClick={() => void createPageAndNavigate({ workspaceId: props.workspaceId })}
+        className="mt-0.5 w-full justify-start"
+      >
+        <Plus data-icon="inline-start" aria-hidden="true" />
+        {t('addNew')}
+      </Button>
     </>
   );
 }
 
-interface PageTreeNodeProps {
-  page: Page;
-  workspaceId: string;
+interface PageBranchProps extends PageTreeProps {
+  parentId: string | null;
   depth: number;
-  expanded: boolean;
-  extras?: (parentId: string | null, depth: number) => React.ReactNode;
-  hasExtras?: (parentId: string | null) => boolean;
-  onToggle: () => void;
 }
 
-function PageTreeNode({
-  page,
-  workspaceId,
-  depth,
-  expanded,
-  extras,
-  hasExtras,
-  onToggle,
-}: PageTreeNodeProps) {
+function PageBranch({ workspaceId, parentId, depth, extras, hasExtras }: PageBranchProps) {
   const t = useTranslations('sidebar');
-  const router = useRouter();
-  const pathname = usePathname();
-  const { children, createPage } = usePages(workspaceId, page.id, 'tree', {
-    enabled: expanded,
-  });
-  const title = page.title || t('untitledFallback');
-  // The row of the open page stays highlighted, as in the Notion sidebar.
-  const active = pathname === `/workspaces/${workspaceId}/${page.id}`;
-  const loadedChildren = children.data?.length ?? 0;
-  // For a collapsed node we rely on hasChildren from the list. After
-  // expanding — on actually loaded children: so the button doesn't disappear
-  // while the request is in progress, and updates if data changes.
-  const hasDatabaseChildren = hasExtras?.(page.id) ?? false;
-  const canExpand = expanded
-    ? children.isPending || children.isError || loadedChildren > 0 || hasDatabaseChildren
-    : (page.hasChildren ?? loadedChildren > 0) || hasDatabaseChildren;
-
-  // While the page menu is open, controls must remain visible:
-  // a hidden anchor causes Base UI to position the menu in the top-left
-  // corner of the page (reported: menu jumped to corner on cursor leave).
-  const [menuOpen, setMenuOpen] = useState(false);
-
-  async function addChildPage(): Promise<void> {
-    const created = await createPage.mutateAsync({
-      workspaceId,
-      parentId: page.id,
-      title: '',
-    });
-
-    router.push(`/workspaces/${workspaceId}/${created.id}`);
-  }
+  const children = usePageChildren(workspaceId, parentId);
+  const items = children.data?.pages.flatMap((result) => result.items) ?? [];
+  const extraRows = extras?.(parentId, depth);
 
   return (
-    <li
-      role="treeitem"
-      aria-expanded={canExpand ? expanded : undefined}
-      style={{ paddingLeft: `${depth * 12}px` }}
+    <ul
+      role="list"
+      aria-label={parentId === null ? t('pages') : undefined}
+      className="flex flex-col gap-0.5"
     >
-      <div className="group flex items-center gap-0.5 rounded-md transition-colors hover:bg-neutral-100/80 dark:hover:bg-neutral-800/70">
-        {canExpand ? (
-          <button
+      {items.map((page) => (
+        <PageTreeNode
+          key={page.id}
+          page={page}
+          workspaceId={workspaceId}
+          depth={depth}
+          extras={extras}
+          hasExtras={hasExtras}
+        />
+      ))}
+      {extraRows}
+      {children.isPending ? (
+        <li>
+          <PageTreeStatus>{t('loading')}</PageTreeStatus>
+        </li>
+      ) : null}
+      {children.isLoadingError || children.isFetchNextPageError ? (
+        <li>
+          <PageTreeStatus tone="error">
+            {children.isLoadingError ? t('loadFailed') : t('loadMoreFailed')}
+          </PageTreeStatus>
+          <Button
             type="button"
-            onClick={onToggle}
+            variant="ghost"
+            size="sm"
+            disabled={children.isFetching}
+            onClick={() => {
+              if (children.isLoadingError) {
+                void children.refetch();
+              } else {
+                void children.fetchNextPage();
+              }
+            }}
+          >
+            {t('retry')}
+          </Button>
+        </li>
+      ) : children.hasNextPage ? (
+        <li>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={children.isFetching}
+            onClick={() => void children.fetchNextPage()}
+          >
+            {children.isFetchingNextPage ? t('loading') : t('loadMore')}
+          </Button>
+        </li>
+      ) : null}
+      {children.isSuccess && parentId === null && items.length === 0 && !hasExtras?.(null) ? (
+        <li>
+          <PageTreeStatus>{t('noPages')}</PageTreeStatus>
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
+interface PageTreeNodeProps extends PageTreeProps {
+  page: Page;
+  depth: number;
+}
+
+function PageTreeNode({ page, workspaceId, depth, extras, hasExtras }: PageTreeNodeProps) {
+  const t = useTranslations('sidebar');
+  const pathname = usePathname();
+  const branchId = useId();
+  const { expanded, toggle } = usePageTreeExpansion(workspaceId, page.id);
+  const { createPageAndNavigate, isPending } = useCreatePageAndNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const title = page.title || t('untitledFallback');
+  const href = `/workspaces/${workspaceId}/${page.id}`;
+  const active = pathname === href;
+  const canExpand = page.hasChildren === true || hasExtras?.(page.id) === true;
+
+  return (
+    <li>
+      <div
+        className="group flex items-center gap-0.5 rounded-md transition-colors hover:bg-accent/60"
+        style={{ paddingInlineStart: depth * 12 }}
+      >
+        {canExpand ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            onClick={() => toggle(workspaceId, page.id)}
+            aria-controls={branchId}
+            aria-expanded={expanded}
             aria-label={expanded ? t('collapse', { title }) : t('expand', { title })}
-            className="shrink-0 rounded p-1 text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
+            className="shrink-0"
           >
             <ChevronRight
               aria-hidden="true"
-              className={`h-4 w-4 transition-transform ${expanded ? 'rotate-90' : ''}`}
+              className={cn('transition-transform', expanded && 'rotate-90')}
             />
-          </button>
+          </Button>
         ) : (
-          <span className="h-6 w-6 shrink-0" aria-hidden="true" />
+          <span className="size-6 shrink-0" aria-hidden="true" />
         )}
         <Link
-          href={`/workspaces/${workspaceId}/${page.id}`}
+          href={href}
           aria-current={active ? 'page' : undefined}
           className={cn(
             'flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-sm',
-            active
-              ? 'bg-neutral-200 font-medium text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100'
-              : 'text-neutral-700 dark:text-neutral-300',
+            active && 'bg-accent font-medium text-accent-foreground',
           )}
         >
           <span
@@ -202,36 +178,39 @@ function PageTreeNode({
           <span className="truncate">{title}</span>
           {page.isFavorite ? <span aria-label={t('favorites')}>★</span> : null}
         </Link>
-        {/* The buttons appear on row hover and stay visible
-            while the page menu is open. */}
         <div
-          className={`mr-1 shrink-0 items-center gap-0.5 ${
-            menuOpen ? 'flex' : 'hidden group-hover:flex'
-          }`}
+          className={cn(
+            'mr-1 flex shrink-0 items-center gap-0.5',
+            !menuOpen &&
+              'pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+          )}
         >
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={t('newChildPage')}
             title={t('newChildPage')}
-            disabled={createPage.isPending}
-            onClick={() => {
-              void addChildPage();
-            }}
-            className="rounded p-1 text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
+            disabled={isPending}
+            onClick={() => void createPageAndNavigate({ workspaceId, parentId: page.id })}
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-          </button>
+            <Plus aria-hidden="true" />
+          </Button>
           <PageActionsMenu page={page} workspaceId={workspaceId} onOpenChange={setMenuOpen} />
         </div>
       </div>
-      {expanded && canExpand ? (
-        <PageTree
-          workspaceId={workspaceId}
-          parentId={page.id}
-          depth={depth + 1}
-          extras={extras}
-          hasExtras={hasExtras}
-        />
+      {canExpand ? (
+        <div id={branchId} hidden={!expanded}>
+          {expanded ? (
+            <PageBranch
+              workspaceId={workspaceId}
+              parentId={page.id}
+              depth={depth + 1}
+              extras={extras}
+              hasExtras={hasExtras}
+            />
+          ) : null}
+        </div>
       ) : null}
     </li>
   );

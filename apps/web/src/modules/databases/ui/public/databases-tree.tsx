@@ -5,7 +5,7 @@ import { ChevronRight, Database as DatabaseIcon, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useId, useState, type ComponentProps } from 'react';
 import { cn } from 'cn';
 import {
   Dialog,
@@ -150,6 +150,7 @@ function DatabaseTreeRow({
   onDelete: () => void;
 }) {
   const t = useTranslations('databases.tree');
+  const viewListId = useId();
   const [expanded, setExpanded] = useState(active);
   const viewsQuery = useDatabaseViews(database.id, expanded);
   const title = database.title || t('untitled');
@@ -168,14 +169,19 @@ function DatabaseTreeRow({
   }, [active]);
 
   return (
-    <li aria-expanded={canExpand ? expanded : undefined} style={{ paddingLeft: `${depth * 12}px` }}>
-      <div className="group flex items-center gap-0.5 rounded-md transition-colors hover:bg-neutral-100/80 dark:hover:bg-neutral-800/70">
+    <li>
+      <div
+        className="group flex items-center gap-0.5 rounded-md transition-colors hover:bg-accent/60"
+        style={{ paddingInlineStart: depth * 12 }}
+      >
         {canExpand ? (
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
             aria-label={expanded ? t('collapse', { title }) : t('expand', { title })}
-            className="shrink-0 rounded p-1 text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
+            aria-controls={viewListId}
+            aria-expanded={expanded}
+            className="text-muted-foreground hover:text-foreground shrink-0 rounded p-1"
           >
             <ChevronRight
               aria-hidden="true"
@@ -208,29 +214,38 @@ function DatabaseTreeRow({
           aria-label={t('deleteAria', { title })}
           title={t('deleteAria', { title })}
           onClick={onDelete}
-          className="mr-1 shrink-0 rounded p-1 text-neutral-500 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
+          className="text-muted-foreground hover:text-destructive mr-1 shrink-0 rounded p-1 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-fine:opacity-0"
         >
           <Trash2 className="size-3.5" aria-hidden="true" />
         </button>
       </div>
 
-      {expanded && views.length > 0 ? (
-        <ul className="space-y-0.5 pl-5" aria-label={t('viewsLabel', { title })}>
-          {views.map((view) => (
-            <li key={view.id}>
-              <Link
-                href={`/workspaces/${workspaceId}/databases/${database.id}?view=${view.id}`}
-                className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-xs text-neutral-600 transition-colors hover:bg-neutral-100/80 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-100"
-              >
-                <span
-                  className="size-1 shrink-0 rounded-full bg-neutral-400 dark:bg-neutral-500"
-                  aria-hidden="true"
-                />
-                <span className="truncate">{view.name}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+      {canExpand ? (
+        <div id={viewListId} hidden={!expanded}>
+          {expanded && views.length > 0 ? (
+            <ul
+              role="list"
+              className="flex flex-col gap-0.5"
+              style={{ paddingInlineStart: (depth + 1) * 12 }}
+              aria-label={t('viewsLabel', { title })}
+            >
+              {views.map((view) => (
+                <li key={view.id}>
+                  <Link
+                    href={`/workspaces/${workspaceId}/databases/${database.id}?view=${view.id}`}
+                    className="text-muted-foreground hover:bg-accent hover:text-accent-foreground flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors"
+                  >
+                    <span
+                      className="bg-muted-foreground size-1 shrink-0 rounded-full"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{view.name}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       ) : null}
     </li>
   );

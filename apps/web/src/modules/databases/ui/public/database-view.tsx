@@ -1,11 +1,12 @@
 'use client';
 
+import { Tabs } from '@base-ui/react/tabs';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
+import { toast } from '@/shared/ui/toast';
 import { useDatabases } from '../../hooks/use-databases';
 import { BoardView } from '../private/board-view';
 import { CalendarView } from '../private/calendar-view';
-import { ChartView } from '../private/chart-view';
 import { GalleryView } from '../private/gallery-view';
 import { ListView } from '../private/list-view';
 import { DatabaseTitle } from '../private/database-title';
@@ -14,6 +15,11 @@ import { TableView, type TablePropertyActions } from '../private/table-view';
 import { ViewTabs } from '../private/view-tabs';
 import { isChartViewType } from '../../utils/view-types';
 import { cn } from 'cn';
+
+const ChartView = lazy(async () => {
+  const { ChartView: View } = await import('../private/chart-view');
+  return { default: View };
+});
 
 export interface DatabaseViewProps {
   databaseId: string;
@@ -41,6 +47,7 @@ export function DatabaseView({ databaseId, initialViewId, className }: DatabaseV
     deleteRow,
     createView,
     updateView,
+    saveView,
     duplicateView,
     deleteView,
     updateCell,
@@ -52,7 +59,7 @@ export function DatabaseView({ databaseId, initialViewId, className }: DatabaseV
     hideProperty,
     showProperty,
     updateDatabase,
-  } = useDatabases(databaseId, initialViewId);
+  } = useDatabases(databaseId, initialViewId, () => toast(tv('rowSaveFailed')));
 
   // The row opened in the peek dialog. Stored by id and read from the raw rows:
   // an edit updates the cache and the dialog follows it.
@@ -120,8 +127,88 @@ export function DatabaseView({ databaseId, initialViewId, className }: DatabaseV
     },
   };
 
+  const activePanel =
+    activeView?.type === 'board' ? (
+      <BoardView
+        properties={properties}
+        groups={groups}
+        view={activeView}
+        onCardMove={moveCard}
+        onAddCard={(targetGroupId) => {
+          if (activeView.groupBy) {
+            createRow('New card', {
+              [activeView.groupBy.propertyId]: targetGroupId === '__empty__' ? null : targetGroupId,
+            });
+          } else {
+            createRow('New card');
+          }
+        }}
+        onDeleteRow={deleteRow}
+        onOpenRow={(row) => setPeekRowId(row.id)}
+      />
+    ) : activeView?.type === 'list' ? (
+      <ListView
+        properties={properties}
+        rows={rows}
+        view={activeView}
+        onAddRow={() => createRow()}
+        onDeleteRow={deleteRow}
+        onOpenRow={(row) => setPeekRowId(row.id)}
+      />
+    ) : activeView?.type === 'gallery' ? (
+      <GalleryView
+        properties={properties}
+        rows={rows}
+        view={activeView}
+        onAddRow={() => createRow()}
+        onDeleteRow={deleteRow}
+        onOpenRow={(row) => setPeekRowId(row.id)}
+      />
+    ) : activeView?.type === 'calendar' ? (
+      <CalendarView
+        properties={properties}
+        rows={rows}
+        view={activeView}
+        onOpenRow={(row) => setPeekRowId(row.id)}
+      />
+    ) : activeView && isChartViewType(activeView.type) ? (
+      <Suspense
+        fallback={
+          <div className="text-muted-foreground p-4 text-sm" role="status">
+            {tv('chartLoading')}
+          </div>
+        }
+      >
+        <ChartView
+          properties={properties}
+          rows={rows}
+          view={activeView}
+          databaseTitle={database.title}
+          onSaveView={(input) => saveView({ id: activeView.id, input })}
+        />
+      </Suspense>
+    ) : (
+      activeView && (
+        <TableView
+          properties={properties}
+          rows={rows}
+          view={activeView}
+          aggregations={aggregations}
+          hiddenProperties={hiddenProperties}
+          propertyActions={propertyActions}
+          onCellChange={updateCell}
+          onAddRow={() => createRow()}
+          onDeleteRow={deleteRow}
+        />
+      )
+    );
+
   return (
-    <div
+    <Tabs.Root
+      value={activeView?.id ?? null}
+      onValueChange={(id) => {
+        if (typeof id === 'string') setActiveViewId(id);
+      }}
       className={cn(
         'flex flex-col rounded-xl border border-border bg-card shadow-xs overflow-hidden',
         className,
@@ -143,7 +230,6 @@ export function DatabaseView({ databaseId, initialViewId, className }: DatabaseV
       <ViewTabs
         views={views}
         activeViewId={activeView?.id ?? null}
-        onSelectView={setActiveViewId}
         onAddView={(type, name) => createView({ name, type })}
         onRenameView={(id, name) => updateView({ id, input: { name } })}
         onDuplicateView={(view, name) => {
@@ -156,76 +242,11 @@ export function DatabaseView({ databaseId, initialViewId, className }: DatabaseV
       />
 
       {/* Active View Content */}
-      <div className="flex-1" role="tabpanel" aria-label={activeView?.name ?? database.title}>
-        {activeView?.type === 'board' ? (
-          <BoardView
-            properties={properties}
-            groups={groups}
-            view={activeView}
-            onCardMove={moveCard}
-            onAddCard={(targetGroupId) => {
-              if (activeView.groupBy) {
-                createRow('New card', {
-                  [activeView.groupBy.propertyId]:
-                    targetGroupId === '__empty__' ? null : targetGroupId,
-                });
-              } else {
-                createRow('New card');
-              }
-            }}
-            onDeleteRow={deleteRow}
-            onOpenRow={(row) => setPeekRowId(row.id)}
-          />
-        ) : activeView?.type === 'list' ? (
-          <ListView
-            properties={properties}
-            rows={rows}
-            view={activeView}
-            onAddRow={() => createRow()}
-            onDeleteRow={deleteRow}
-            onOpenRow={(row) => setPeekRowId(row.id)}
-          />
-        ) : activeView?.type === 'gallery' ? (
-          <GalleryView
-            properties={properties}
-            rows={rows}
-            view={activeView}
-            onAddRow={() => createRow()}
-            onDeleteRow={deleteRow}
-            onOpenRow={(row) => setPeekRowId(row.id)}
-          />
-        ) : activeView?.type === 'calendar' ? (
-          <CalendarView
-            properties={properties}
-            rows={rows}
-            view={activeView}
-            onOpenRow={(row) => setPeekRowId(row.id)}
-          />
-        ) : activeView && isChartViewType(activeView.type) ? (
-          <ChartView
-            properties={properties}
-            rows={rows}
-            view={activeView}
-            databaseTitle={database.title}
-            onChangeType={(type) => updateView({ id: activeView.id, input: { type } })}
-            onUpdateView={(input) => updateView({ id: activeView.id, input })}
-          />
-        ) : (
-          activeView && (
-            <TableView
-              properties={properties}
-              rows={rows}
-              view={activeView}
-              aggregations={aggregations}
-              hiddenProperties={hiddenProperties}
-              propertyActions={propertyActions}
-              onCellChange={updateCell}
-              onAddRow={() => createRow()}
-              onDeleteRow={deleteRow}
-            />
-          )
-        )}
-      </div>
+      {views.map((view) => (
+        <Tabs.Panel className="flex-1" key={view.id} value={view.id} keepMounted>
+          {view.id === activeView?.id ? activePanel : null}
+        </Tabs.Panel>
+      ))}
 
       <RowPeek
         row={openedRow}
@@ -243,6 +264,6 @@ export function DatabaseView({ databaseId, initialViewId, className }: DatabaseV
           }
         }}
       />
-    </div>
+    </Tabs.Root>
   );
 }

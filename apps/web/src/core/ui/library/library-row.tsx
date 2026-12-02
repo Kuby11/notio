@@ -1,39 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import {
-  ArrowUpRight,
-  ChevronRight,
-  Clock,
-  Eye,
-  Files,
-  Lock,
-  UserRound,
-  type LucideIcon,
-} from 'lucide-react';
+import { ChevronRight, FolderOpen } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import type { ReactNode } from 'react';
 import { cn } from 'cn';
 import type { Page } from '@notio/contracts';
 import { Avatar } from '../avatar';
-
-/** Columns the display menu can hide. The page name is always shown. */
-export type LibraryColumn = 'createdBy' | 'source' | 'lastEdited' | 'lastVisited';
-
-export const LIBRARY_COLUMNS: readonly LibraryColumn[] = [
-  'createdBy',
-  'source',
-  'lastEdited',
-  'lastVisited',
-];
-
-/** One icon per column: the table header and the display menu share them. */
-export const COLUMN_ICONS: Record<LibraryColumn | 'name', LucideIcon> = {
-  name: Files,
-  createdBy: UserRound,
-  source: ArrowUpRight,
-  lastEdited: Clock,
-  lastVisited: Eye,
-};
+import type { LibraryColumn } from './library-columns';
 
 interface LibraryRowProps {
   workspaceId: string;
@@ -44,7 +18,7 @@ interface LibraryRowProps {
   creatorName: string | null;
   visitedAt: string | null;
   /** Columns currently visible; a hidden column renders no cell. */
-  visible: ReadonlySet<LibraryColumn>;
+  columns: readonly LibraryColumn[];
   expandable: boolean;
   expanded: boolean;
   onToggle: () => void;
@@ -66,7 +40,7 @@ export function LibraryRow({
   parent,
   creatorName,
   visitedAt,
-  visible,
+  columns,
   expandable,
   expanded,
   onToggle,
@@ -76,9 +50,9 @@ export function LibraryRow({
   const tCommon = useTranslations('common');
   const title = page.title || tCommon('untitled');
 
-  return (
-    <tr className="group border-t border-border/50 transition-colors hover:bg-muted/40">
-      <td className="py-0">
+  const cells: Record<LibraryColumn, ReactNode> = {
+    name: (
+      <td key="name" className="py-0">
         <div className="flex items-center gap-1" style={{ paddingLeft: depth * 16 }}>
           {expandable ? (
             <button
@@ -112,52 +86,54 @@ export function LibraryRow({
           </Link>
         </div>
       </td>
-
-      {visible.has('createdBy') ? (
-        <td className="py-1.5 pr-2">
-          <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
-            {creatorName !== null ? (
-              <>
-                <Avatar name={creatorName} size="xs" />
-                <span className="truncate">{creatorName}</span>
-              </>
-            ) : (
-              <span aria-hidden="true">—</span>
-            )}
-          </span>
-        </td>
-      ) : null}
-
-      {visible.has('source') ? (
-        <td className="py-1.5 pr-2">
-          {parent !== undefined ? (
-            <Link
-              href={`/workspaces/${workspaceId}/${parent.id}`}
-              className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
-            >
-              <span aria-hidden="true">{parent.icon ?? '📄'}</span>
-              <span className="truncate">{parent.title || tCommon('untitled')}</span>
-            </Link>
+    ),
+    createdBy: (
+      <td key="createdBy" className="py-1.5 pr-2">
+        <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+          {creatorName !== null ? (
+            <>
+              <Avatar name={creatorName} size="xs" />
+              <span className="truncate">{creatorName}</span>
+            </>
           ) : (
-            <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <Lock className="size-3.5 shrink-0" aria-hidden="true" />
-              {t('sourcePrivate')}
-            </span>
+            <span aria-hidden="true">—</span>
           )}
-        </td>
-      ) : null}
+        </span>
+      </td>
+    ),
+    source: (
+      <td key="source" className="py-1.5 pr-2">
+        {parent !== undefined ? (
+          <Link
+            href={`/workspaces/${workspaceId}/${parent.id}`}
+            className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+          >
+            <span aria-hidden="true">{parent.icon ?? '📄'}</span>
+            <span className="truncate">{parent.title || tCommon('untitled')}</span>
+          </Link>
+        ) : (
+          <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+            <FolderOpen className="size-3.5 shrink-0" aria-hidden="true" />
+            {page.parentId === null ? t('sourceRoot') : t('sourceUnavailable')}
+          </span>
+        )}
+      </td>
+    ),
+    lastEdited: (
+      <td key="lastEdited" className="py-1.5 pr-2 text-sm whitespace-nowrap text-muted-foreground">
+        {formatTime(page.updatedAt)}
+      </td>
+    ),
+    lastVisited: (
+      <td key="lastVisited" className="py-1.5 pr-2 text-sm whitespace-nowrap text-muted-foreground">
+        {visitedAt !== null ? formatTime(visitedAt) : <span aria-hidden="true">—</span>}
+      </td>
+    ),
+  };
 
-      {visible.has('lastEdited') ? (
-        <td className="py-1.5 pr-2 text-sm whitespace-nowrap text-muted-foreground">
-          {formatTime(page.updatedAt)}
-        </td>
-      ) : null}
-
-      {visible.has('lastVisited') ? (
-        <td className="py-1.5 pr-2 text-sm whitespace-nowrap text-muted-foreground">
-          {visitedAt !== null ? formatTime(visitedAt) : <span aria-hidden="true">—</span>}
-        </td>
-      ) : null}
+  return (
+    <tr className="group border-t border-border/50 transition-colors hover:bg-muted/40">
+      {columns.map((column) => cells[column])}
     </tr>
   );
 }

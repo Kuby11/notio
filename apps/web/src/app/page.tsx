@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { welcomeWorkspaceId } from '@/core/workspace-onboarding';
 import { useWorkspaces } from '@/modules/workspaces';
 
 /**
@@ -28,14 +29,7 @@ export default function Home() {
       left.createdAt.localeCompare(right.createdAt),
     )[0];
 
-    // Same freshness rule as the onboarding on the workspaces screen: a
-    // workspace younger than a minute means the user was just created.
-    const isNewUser =
-      workspaces.length === 1 &&
-      workspaces[0] !== undefined &&
-      Date.now() - Date.parse(workspaces[0].createdAt) <= 60_000;
-
-    if (oldest === undefined || isNewUser) {
+    if (oldest === undefined || welcomeWorkspaceId(workspaces) !== null) {
       router.replace('/workspaces');
 
       return;

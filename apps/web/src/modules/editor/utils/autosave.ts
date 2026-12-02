@@ -31,6 +31,13 @@ export interface BlockMove {
   afterBlockId: string;
 }
 
+export class DocumentSaveConflict extends Error {
+  constructor() {
+    super('The page changed since the editor loaded it');
+    this.name = 'DocumentSaveConflict';
+  }
+}
+
 /**
  * Stable JSON serialisation: object key order must not affect
  * the content comparison between what came from the database and the editor.
@@ -182,4 +189,51 @@ export function planMoves(
   }
 
   return moves;
+}
+
+function sameOrder(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+/** Compare writes against current server content without treating it as editor input. */
+export function checkAutosavePlan(
+  plan: AutosavePlan,
+  baseline: readonly Block[],
+  current: readonly Block[],
+  reorder: boolean,
+): void {
+  const beforeById = new Map(baseline.map((block) => [block.id, block]));
+  const currentById = new Map(current.map((block) => [block.id, block]));
+
+  for (const id of plan.deletes) {
+    const before = beforeById.get(id);
+    const latest = currentById.get(id);
+
+    if (before && latest && !contentEquals(before.content, latest.content)) {
+      throw new DocumentSaveConflict();
+    }
+  }
+
+  for (const update of plan.updates) {
+    const before = beforeById.get(update.id);
+    const latest = currentById.get(update.id);
+
+    if (
+      !latest ||
+      (before &&
+        !contentEquals(before.content, latest.content) &&
+        !contentEquals(update.content, latest.content))
+    ) {
+      throw new DocumentSaveConflict();
+    }
+  }
+
+  if (reorder) {
+    const before = baseline.filter((block) => currentById.has(block.id)).map((block) => block.id);
+    const latest = current.filter((block) => beforeById.has(block.id)).map((block) => block.id);
+
+    if (!sameOrder(before, latest)) {
+      throw new DocumentSaveConflict();
+    }
+  }
 }

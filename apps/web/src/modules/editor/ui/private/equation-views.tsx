@@ -2,7 +2,7 @@
 
 import { renderToString } from 'katex';
 import 'katex/dist/katex.min.css';
-import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
+import { NodeViewWrapper, useEditorState, type ReactNodeViewProps } from '@tiptap/react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 
@@ -34,14 +34,22 @@ function katexHtml(expression: string, displayMode: boolean): string | null {
  * inline input (Notion behaves the same way); an empty formula pasted from the
  * slash menu opens for editing by itself.
  */
-export function InlineMathView({ node, updateAttributes, deleteNode }: ReactNodeViewProps) {
+export function InlineMathView({ editor, node, updateAttributes, deleteNode }: ReactNodeViewProps) {
   const t = useTranslations('editor.equation');
+  const isEditable = useEditorState({
+    editor,
+    selector: ({ editor: currentEditor }) => currentEditor.isEditable,
+  });
   const expression = typeof node.attrs['expression'] === 'string' ? node.attrs['expression'] : '';
   const [editing, setEditing] = useState(expression === '');
   const [draft, setDraft] = useState(expression);
   const html = katexHtml(expression, false);
 
   function commit(): void {
+    if (!editor.isEditable) {
+      return;
+    }
+
     const next = draft.trim();
 
     if (next.length === 0) {
@@ -54,7 +62,7 @@ export function InlineMathView({ node, updateAttributes, deleteNode }: ReactNode
     setEditing(false);
   }
 
-  if (editing) {
+  if (editing && isEditable) {
     return (
       <NodeViewWrapper as="span" className="notio-inline-math is-editing">
         <input
@@ -83,7 +91,7 @@ export function InlineMathView({ node, updateAttributes, deleteNode }: ReactNode
         <button
           type="button"
           aria-label={t('remove')}
-          onClick={() => deleteNode()}
+          onClick={() => editor.isEditable && deleteNode()}
           className="notio-inline-math-remove"
         >
           ×
@@ -96,15 +104,17 @@ export function InlineMathView({ node, updateAttributes, deleteNode }: ReactNode
     <NodeViewWrapper
       as="span"
       className="notio-inline-math"
-      role="button"
-      tabIndex={0}
+      role={isEditable ? 'button' : undefined}
+      tabIndex={isEditable ? 0 : undefined}
       aria-label={t('label', { expression })}
       onClick={() => {
-        setDraft(expression);
-        setEditing(true);
+        if (editor.isEditable) {
+          setDraft(expression);
+          setEditing(true);
+        }
       }}
       onKeyDown={(event: React.KeyboardEvent) => {
-        if (event.key === 'Enter') {
+        if (editor.isEditable && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
           setDraft(expression);
           setEditing(true);
@@ -139,19 +149,25 @@ function escapeHtml(value: string): string {
  * block into editing (textarea over the render), Ctrl+Enter and Escape finish,
  * blur saves — as in Notion.
  */
-export function EquationBlockView({ node, updateAttributes }: ReactNodeViewProps) {
+export function EquationBlockView({ editor, node, updateAttributes }: ReactNodeViewProps) {
   const t = useTranslations('editor.equation');
+  const isEditable = useEditorState({
+    editor,
+    selector: ({ editor: currentEditor }) => currentEditor.isEditable,
+  });
   const expression = typeof node.attrs['expression'] === 'string' ? node.attrs['expression'] : '';
   const [editing, setEditing] = useState(expression === '');
   const [draft, setDraft] = useState(expression);
   const html = katexHtml(expression, true);
 
   function commit(): void {
-    updateAttributes({ expression: draft.trim() });
+    if (editor.isEditable) {
+      updateAttributes({ expression: draft.trim() });
+    }
     setEditing(false);
   }
 
-  if (editing) {
+  if (editing && isEditable) {
     return (
       <NodeViewWrapper as="div" className="notio-equation is-editing">
         <textarea
@@ -187,15 +203,17 @@ export function EquationBlockView({ node, updateAttributes }: ReactNodeViewProps
     <NodeViewWrapper
       as="div"
       className="notio-equation"
-      role="button"
-      tabIndex={0}
+      role={isEditable ? 'button' : undefined}
+      tabIndex={isEditable ? 0 : undefined}
       aria-label={t('label', { expression })}
       onClick={() => {
-        setDraft(expression);
-        setEditing(true);
+        if (editor.isEditable) {
+          setDraft(expression);
+          setEditing(true);
+        }
       }}
       onKeyDown={(event: React.KeyboardEvent) => {
-        if (event.key === 'Enter') {
+        if (editor.isEditable && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
           setDraft(expression);
           setEditing(true);

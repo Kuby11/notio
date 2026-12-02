@@ -2,7 +2,7 @@ import { createBlockRepositoryApi } from './api/block.api';
 import type { TokenProvider } from '../../shared/types';
 import type { BlockRepository } from './types/ports';
 
-export { Editor } from './ui/public/editor';
+export { Editor } from './ui/public/editor-entry';
 export { useEditor } from './hooks/use-editor';
 export { useBlockCreator } from './hooks/use-block-creator';
 export { editorKeys } from './utils/query-keys';

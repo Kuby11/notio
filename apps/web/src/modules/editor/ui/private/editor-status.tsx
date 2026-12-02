@@ -8,7 +8,11 @@ interface EditorStatusProps {
  * Used only inside the editor module.
  */
 export function EditorStatus({ children, tone = 'muted' }: EditorStatusProps) {
-  const className = tone === 'error' ? 'text-red-600' : 'text-neutral-500';
+  const className = tone === 'error' ? 'text-destructive' : 'text-muted-foreground';
 
-  return <p className={`text-sm ${className}`}>{children}</p>;
+  return (
+    <p role={tone === 'error' ? 'alert' : 'status'} className={`text-sm ${className}`}>
+      {children}
+    </p>
+  );
 }

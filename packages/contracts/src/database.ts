@@ -448,10 +448,15 @@ export const UpdateRowInputSchema = z
   .strictObject({
     title: z.string().max(500).optional(),
     properties: z.record(z.string(), PropertyValueSchema.nullable()).optional(),
+    // Replaces only the named cells. An explicit null clears a cell.
+    propertyPatch: z.record(z.string(), PropertyValueSchema).optional(),
     isTrashed: z.boolean().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: 'At least one editable field is required',
+  })
+  .refine((value) => value.properties === undefined || value.propertyPatch === undefined, {
+    message: 'Choose either properties or propertyPatch',
   });
 export type UpdateRowInput = z.infer<typeof UpdateRowInputSchema>;
 

@@ -16,16 +16,18 @@ API constraints:
 - `POST /blocks` ignores `afterBlockId` and appends the block to the end of the page;
 - `POST /blocks/:id/move` places a block **after** a neighbour, and there is no single operation
   that makes a block the first one;
-- `PATCH /blocks/:id` accepts only `content` (the type is derived from it).
+- Block updates, deletes, and moves accept an expected `updatedAt` revision.
 
 ## Decision
 
-- **1000 ms debounce** in the `useEditor` facade hook: the component passes the current document
-  JSON, the hook keeps the latest snapshot and sends it `AUTOSAVE_DELAY_MS` after the last change.
-  Sending and diffing do not live in the component.
-- **The diff is computed from a full snapshot**: `planAutosave` compares blocks from the Query cache
-  with editor blocks and returns deletions, updates, creations and the final order. Content
-  comparison does not depend on key order.
+- `useDocumentAutosave` queues the latest document JSON for 1,000 ms. The page title uses the same
+  queue with an 800 ms delay. Both flush pending writes when the route unmounts.
+- The document diff uses the blocks originally shown in the editor and advances that baseline as
+  writes succeed. A refetch can update the Query cache without changing what the editor treats as
+  known. Consequently, an unseen server block never becomes a deletion in the local diff.
+- Before writing, the hook reloads the current blocks and checks the local changes for conflicts.
+  Each subsequent block update, move, or deletion includes the revision it read. Title saves
+  include the previously displayed or acknowledged title.
 - **Order is restored with moves**: creations run in document order, then `planMoves` returns the
   minimal set of `move` operations relative to the neighbour above. The first block is not moved —
   to put it at the start, the others move behind it. That is how the API limitation is worked
@@ -34,12 +36,11 @@ API constraints:
   `blockId` to nodes without one and separates ids that ProseMirror copies when a block is split.
   The hook keeps a map "temporary id → id from the service response", so a repeated save updates the
   block instead of creating a duplicate.
-- **The snapshot immediately becomes the document cache** (`setQueryData`): the next diff is computed
-  from it without waiting for a refetch. Operations are applied sequentially; the snapshot is also
-  updated on a partial failure, so completed operations are not repeated.
-- **Status** (`pending`/`saving`/`saved`/`error`) is exposed from the hook; a spinner rotates in the
-  editor's top-right corner while saving, and an error is shown as text. After an error the document
-  is not lost: the next change sends the full diff again.
+- The Query cache is refreshed with current server blocks and acknowledged writes. Operations run
+  sequentially. On a partial failure, the local baseline keeps acknowledged operations so a retry
+  can resume from them.
+- Save status is visible in the interface. An error keeps the draft available across route changes
+  and exposes retry and discard actions.
 
 ## Alternatives
 
@@ -47,11 +48,12 @@ API constraints:
   gateway rate limit.
 - **A new "replace all blocks" endpoint.** Cleaner for the client, but requires a transaction and
   versioning on the service; postponed until the realtime stage.
-- **Yjs/CRDT.** Would give collaborative editing, but is overkill at this point: the document is
-  single-user and conflicts are resolved by last write.
+- **Yjs/CRDT.** Would support simultaneous collaborative editing. The current editor detects
+  overlapping changes on save and leaves the user's draft open for recovery.
 
 ## Consequences
 
-- Save confirmation arrives about 1 s after a pause; leaving the page quickly within the debounce
-  window can lose the last edit.
-- A failed save is not retried automatically — the retry happens on the next document change.
+- Drafts stay in memory for the lifetime of the app. While any draft is dirty, the application
+  requests the browser's standard confirmation for closing or reloading the tab.
+- Revision guards apply to individual writes. A document save can still partially succeed because
+  multiple block operations run separately.

@@ -3,15 +3,13 @@
 import {
   CHART_AGGREGATIONS,
   CHART_COLOR_MODES,
+  ChartConfigSchema,
   type ChartAggregation,
   type ChartColorMode,
   type ChartConfig,
   type ChartSortMode,
   type DatabaseProperty,
   type DatabaseView,
-  type DatabaseViewType,
-  type FilterOperator,
-  type PropertyFilter,
   type UpdateViewInput,
 } from '@notio/contracts';
 import {
@@ -30,19 +28,16 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '@/shared/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/shared/ui/dropdown-menu';
+import { DropdownMenuItem } from '@/shared/ui/dropdown-menu';
 import { Input } from '@/shared/ui/input';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/shared/ui/sheet';
 import { cn } from 'cn';
 import { chartGroupProperty } from '../../utils/chart-data';
 import { CHART_VIEW_TYPES, isChartViewType, VIEW_TYPE_KEYS } from '../../utils/view-types';
+import { FilterEditor, singleFilter } from './chart-filter-editor';
+import { SettingMenu } from './chart-setting-menu';
 import { chartTypeIcon } from './chart-type-icon';
 
 const SORT_KEYS: Record<ChartSortMode, string> = {
@@ -70,51 +65,6 @@ const COLOR_KEYS: Record<ChartColorMode, string> = {
   red: 'colorRed',
 };
 
-const OPERATOR_KEYS: Record<FilterOperator, string> = {
-  equals: 'equals',
-  does_not_equal: 'doesNotEqual',
-  contains: 'contains',
-  does_not_contain: 'doesNotContain',
-  starts_with: 'startsWith',
-  ends_with: 'endsWith',
-  is_empty: 'isEmpty',
-  is_not_empty: 'isNotEmpty',
-  greater_than: 'greaterThan',
-  less_than: 'lessThan',
-  greater_than_or_equal_to: 'greaterThanOrEqual',
-  less_than_or_equal_to: 'lessThanOrEqual',
-  before: 'before',
-  after: 'after',
-  is_checked: 'isChecked',
-  is_not_checked: 'isNotChecked',
-};
-
-const TEXT_OPERATORS: FilterOperator[] = [
-  'equals',
-  'does_not_equal',
-  'contains',
-  'does_not_contain',
-  'starts_with',
-  'ends_with',
-  'is_empty',
-  'is_not_empty',
-];
-
-const NUMBER_OPERATORS: FilterOperator[] = [
-  'equals',
-  'does_not_equal',
-  'greater_than',
-  'less_than',
-  'greater_than_or_equal_to',
-  'less_than_or_equal_to',
-  'is_empty',
-  'is_not_empty',
-];
-
-const SELECT_OPERATORS: FilterOperator[] = ['equals', 'does_not_equal', 'is_empty', 'is_not_empty'];
-const DATE_OPERATORS: FilterOperator[] = ['equals', 'before', 'after', 'is_empty', 'is_not_empty'];
-const CHECKBOX_OPERATORS: FilterOperator[] = ['is_checked', 'is_not_checked'];
-
 const SETTING_PROPS_EXCLUDED = new Set([
   'title',
   'multi_select',
@@ -132,8 +82,7 @@ interface ChartSettingsSheetProps {
   properties: DatabaseProperty[];
   view: DatabaseView;
   databaseTitle: string;
-  onChangeType: (type: DatabaseViewType) => void;
-  onUpdateView: (input: UpdateViewInput) => void;
+  onSaveView: (input: UpdateViewInput) => Promise<unknown>;
 }
 
 interface SettingRowProps {
@@ -152,38 +101,6 @@ function SettingRow({ icon: Icon, label, value }: SettingRowProps) {
   );
 }
 
-interface SettingMenuProps {
-  icon: LucideIcon;
-  label: string;
-  value: string;
-  children: ReactNode;
-}
-
-function SettingMenu({ icon: Icon, label, value, children }: SettingMenuProps) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            className="hover:bg-muted/60 flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors"
-          />
-        }
-      >
-        <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-        <span className="text-muted-foreground max-w-[50%] truncate text-right text-xs">
-          {value}
-        </span>
-        <ChevronRight className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56!">
-        {children}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-1">
@@ -193,231 +110,40 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function singleFilter(filter: DatabaseView['filter']): PropertyFilter | null {
-  if (!filter || !('propertyId' in filter)) {
-    return null;
-  }
+const DEFAULT_CHART = ChartConfigSchema.parse({});
 
-  return filter;
-}
-
-function defaultFilterOperator(property: DatabaseProperty): FilterOperator {
-  if (property.type === 'checkbox') {
-    return 'is_checked';
-  }
-
-  if (property.type === 'status' || property.type === 'select') {
-    return 'is_not_empty';
-  }
-
-  return 'is_not_empty';
-}
-
-function filterOperators(property: DatabaseProperty | undefined): FilterOperator[] {
-  if (!property) {
-    return TEXT_OPERATORS;
-  }
-
-  if (property.type === 'checkbox') {
-    return CHECKBOX_OPERATORS;
-  }
-
-  if (property.type === 'number' || property.type === 'rollup' || property.type === 'formula') {
-    return NUMBER_OPERATORS;
-  }
-
-  if (
-    property.type === 'date' ||
-    property.type === 'created_time' ||
-    property.type === 'last_edited_time'
-  ) {
-    return DATE_OPERATORS;
-  }
-
-  if (property.type === 'status' || property.type === 'select') {
-    return SELECT_OPERATORS;
-  }
-
-  return TEXT_OPERATORS;
-}
-
-function filterNeedsValue(operator: FilterOperator): boolean {
-  return !['is_empty', 'is_not_empty', 'is_checked', 'is_not_checked'].includes(operator);
-}
-
-function filterOptions(property: DatabaseProperty | undefined) {
-  if (!property) {
-    return [];
-  }
-
-  return property.statusConfig?.options ?? property.selectConfig?.options ?? [];
-}
-
-interface FilterEditorProps {
-  filter: PropertyFilter | null;
-  hasCompoundFilter: boolean;
-  properties: DatabaseProperty[];
-  onUpdate: (filter: PropertyFilter | null) => void;
-}
-
-function FilterEditor({ filter, hasCompoundFilter, properties, onUpdate }: FilterEditorProps) {
-  const t = useTranslations('databases.chart');
-  const property = filter
-    ? properties.find((candidate) => candidate.id === filter.propertyId)
-    : undefined;
-  const operators = filterOperators(property);
-  const options = filterOptions(property);
-  const selectedOption = options.find((option) => option.id === filter?.value);
-  const needsValue = filter ? filterNeedsValue(filter.operator) : false;
-
-  if (hasCompoundFilter) {
-    return (
-      <div className="space-y-2 rounded-md border p-2">
-        <p className="text-muted-foreground text-xs">{t('multipleFilters')}</p>
-        <Button type="button" variant="ghost" size="sm" onClick={() => onUpdate(null)}>
-          {t('clearFilter')}
-        </Button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-1 rounded-md border p-2">
-      <SettingMenu
-        icon={Rows3}
-        label={t('filterProperty')}
-        value={property?.name ?? t('chooseProperty')}
-      >
-        {properties.map((candidate) => (
-          <DropdownMenuItem
-            key={candidate.id}
-            className="text-xs"
-            onClick={() =>
-              onUpdate({
-                propertyId: candidate.id,
-                operator: defaultFilterOperator(candidate),
-              })
-            }
-          >
-            {candidate.name}
-          </DropdownMenuItem>
-        ))}
-      </SettingMenu>
-
-      {filter && property ? (
-        <>
-          <SettingMenu
-            icon={ListFilter}
-            label={t('condition')}
-            value={t(`operators.${OPERATOR_KEYS[filter.operator]}`)}
-          >
-            {operators.map((operator) => (
-              <DropdownMenuItem
-                key={operator}
-                className="text-xs"
-                onClick={() =>
-                  onUpdate({
-                    ...filter,
-                    operator,
-                    ...(filterNeedsValue(operator) ? {} : { value: undefined }),
-                  })
-                }
-              >
-                {t(`operators.${OPERATOR_KEYS[operator]}`)}
-              </DropdownMenuItem>
-            ))}
-          </SettingMenu>
-
-          {needsValue && options.length > 0 ? (
-            <SettingMenu
-              icon={Hash}
-              label={t('value')}
-              value={selectedOption?.name ?? t('chooseValue')}
-            >
-              {options.map((option) => (
-                <DropdownMenuItem
-                  key={option.id}
-                  className="text-xs"
-                  onClick={() => onUpdate({ ...filter, value: option.id })}
-                >
-                  {option.name}
-                </DropdownMenuItem>
-              ))}
-            </SettingMenu>
-          ) : needsValue ? (
-            <div className="px-2 py-1">
-              <Input
-                aria-label={t('value')}
-                type={property.type === 'number' ? 'number' : 'text'}
-                value={
-                  filter.value === null || filter.value === undefined ? '' : String(filter.value)
-                }
-                onChange={(event) => {
-                  const raw = event.target.value;
-
-                  if (property.type === 'number') {
-                    if (raw !== '' && !Number.isFinite(Number(raw))) {
-                      return;
-                    }
-
-                    onUpdate({ ...filter, value: raw === '' ? null : Number(raw) });
-                    return;
-                  }
-
-                  onUpdate({ ...filter, value: raw === '' ? null : raw });
-                }}
-                className="h-8"
-              />
-            </div>
-          ) : null}
-
-          <Button type="button" variant="ghost" size="sm" onClick={() => onUpdate(null)}>
-            {t('clearFilter')}
-          </Button>
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * View settings for a chart view.
- *
- * X/Y controls are intentionally limited to the cartesian chart variants;
- * donut and number charts only expose data settings. The panel deliberately
- * does not include layout, omit-zero-values, or "save chart as" rows.
- */
 export function ChartSettingsSheet({
   open,
   onOpenChange,
   properties,
   view,
   databaseTitle,
-  onChangeType,
-  onUpdateView,
+  onSaveView,
 }: ChartSettingsSheetProps) {
   const t = useTranslations('databases.chart');
   const tViews = useTranslations('databases.views');
   const [copied, setCopied] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [nameDraft, setNameDraft] = useState(view.name);
-  const chartType = isChartViewType(view.type) ? view.type : 'chart_vertical';
+  const [draft, setDraft] = useState<UpdateViewInput>({});
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const name = draft.name ?? view.name;
+  const canSave = !saving && name.trim().length > 0 && Object.keys(draft).length > 0;
+  const currentType = draft.type ?? view.type;
+  const chart = draft.chart ?? view.chart ?? DEFAULT_CHART;
+  const filter = draft.filter === undefined ? view.filter : draft.filter;
+  const chartType = isChartViewType(currentType) ? currentType : 'chart_vertical';
   const isCartesian =
     chartType === 'chart_horizontal' ||
     chartType === 'chart_vertical' ||
     chartType === 'chart_line';
-  const groupProperty = chartGroupProperty(properties, view);
+  const groupProperty = chartGroupProperty(properties, { ...view, chart });
   const ChartIcon = chartTypeIcon(chartType);
-  const sort = view.chart?.sort ?? 'count_desc';
-  const aggregation = view.chart?.aggregation ?? 'count_all';
-  const color = view.chart?.color ?? 'auto';
-  const referenceLines = view.chart?.referenceLines ?? [];
-  const range = view.chart?.range;
-  const valueProperty = properties.find((property) => property.id === view.chart?.valuePropertyId);
-  const seriesProperty = properties.find(
-    (property) => property.id === view.chart?.seriesPropertyId,
-  );
-  const single = singleFilter(view.filter);
+  const { sort, aggregation, color, range, referenceLines, valuePropertyId, seriesPropertyId } =
+    chart;
+  const valueProperty = properties.find((property) => property.id === valuePropertyId);
+  const seriesProperty = properties.find((property) => property.id === seriesPropertyId);
+  const single = singleFilter(filter ?? undefined);
   const groupableProperties = properties.filter(
     (property) => !SETTING_PROPS_EXCLUDED.has(property.type),
   );
@@ -426,42 +152,31 @@ export function ChartSettingsSheet({
     (property) => property.id !== groupProperty?.id,
   );
 
-  useEffect(() => {
-    setNameDraft(view.name);
-  }, [view.id, view.name]);
-
-  function updateChart(patch: Partial<ChartConfig>) {
-    onUpdateView({
-      chart: {
-        sort,
-        aggregation,
-        color,
-        referenceLines,
-        ...(view.chart?.groupPropertyId !== undefined
-          ? { groupPropertyId: view.chart.groupPropertyId }
-          : {}),
-        ...(view.chart?.seriesPropertyId !== undefined
-          ? { seriesPropertyId: view.chart.seriesPropertyId }
-          : {}),
-        ...(view.chart?.valuePropertyId !== undefined
-          ? { valuePropertyId: view.chart.valuePropertyId }
-          : {}),
-        ...(view.chart?.range !== undefined ? { range: view.chart.range } : {}),
-        ...patch,
-      },
+  function updateChart(
+    patch: Partial<ChartConfig> | ((chart: ChartConfig) => Partial<ChartConfig>),
+  ) {
+    setDraft((current) => {
+      const previous = current.chart ?? chart;
+      const next = typeof patch === 'function' ? patch(previous) : patch;
+      return { ...current, chart: { ...previous, ...next } };
     });
   }
 
-  function commitName() {
-    const next = nameDraft.trim();
-
-    if (!next) {
-      setNameDraft(view.name);
-      return;
-    }
-
-    if (next !== view.name) {
-      onUpdateView({ name: next });
+  async function save() {
+    if (!canSave) return;
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      await onSaveView({
+        ...draft,
+        ...(draft.name === undefined ? {} : { name: draft.name.trim() }),
+      });
+      setDraft({});
+      onOpenChange(false);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -484,14 +199,14 @@ export function ChartSettingsSheet({
       return;
     }
 
-    updateChart({
+    updateChart((current) => ({
       range: {
         mode: 'custom',
-        min: range?.min ?? null,
-        max: range?.max ?? null,
+        min: current.range?.min ?? null,
+        max: current.range?.max ?? null,
         [key]: value,
       },
-    });
+    }));
   }
 
   function updateReferenceLine(index: number, raw: string) {
@@ -501,9 +216,11 @@ export function ChartSettingsSheet({
       return;
     }
 
-    const next = [...referenceLines];
-    next[index] = value;
-    updateChart({ referenceLines: next });
+    updateChart((current) => ({
+      referenceLines: current.referenceLines.map((line, position) =>
+        position === index ? value : line,
+      ),
+    }));
   }
 
   async function copyLink() {
@@ -589,8 +306,8 @@ export function ChartSettingsSheet({
     </>
   );
 
-  const sortMenu = (
-    <>
+  const sortSetting = (
+    <SettingMenu icon={ArrowDownUp} label={t('sortBy')} value={t(SORT_KEYS[sort])}>
       {(Object.keys(SORT_KEYS) as ChartSortMode[]).map((mode) => (
         <DropdownMenuItem
           key={mode}
@@ -600,7 +317,7 @@ export function ChartSettingsSheet({
           {t(SORT_KEYS[mode])}
         </DropdownMenuItem>
       ))}
-    </>
+    </SettingMenu>
   );
 
   const colorMenu = (
@@ -662,6 +379,18 @@ export function ChartSettingsSheet({
     valueProperty && aggregation !== 'count_all'
       ? `${t(AGGREGATION_KEYS[aggregation])} · ${valueProperty.name}`
       : t('count');
+  const valueSettings = (
+    <>
+      <SettingMenu icon={Hash} label={t('whatToShow')} value={valueLabel}>
+        {valueMenu}
+      </SettingMenu>
+      {valueProperty ? (
+        <SettingMenu icon={Sigma} label={t('aggregation')} value={t(AGGREGATION_KEYS[aggregation])}>
+          {aggregationMenu}
+        </SettingMenu>
+      ) : null}
+    </>
+  );
   const rangeValue = range?.mode === 'custom' ? t('custom') : t('auto');
   const referenceValue =
     referenceLines.length === 0
@@ -676,7 +405,10 @@ export function ChartSettingsSheet({
           <SheetDescription className="sr-only">{t('settingsDescription')}</SheetDescription>
         </SheetHeader>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+        <fieldset
+          disabled={saving}
+          className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pr-1"
+        >
           <div className="bg-muted/40 flex items-center gap-2 rounded-lg px-2.5 py-2">
             <span className="bg-background text-muted-foreground flex size-7 items-center justify-center rounded-md border">
               <ChartIcon className="size-3.5" aria-hidden="true" />
@@ -684,17 +416,11 @@ export function ChartSettingsSheet({
             <div className="min-w-0 flex-1">
               <Input
                 aria-label={t('chartName')}
-                value={nameDraft}
-                onChange={(event) => setNameDraft(event.target.value)}
-                onBlur={commitName}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.currentTarget.blur();
-                  }
-                  if (event.key === 'Escape') {
-                    setNameDraft(view.name);
-                    event.currentTarget.blur();
-                  }
+                value={name}
+                maxLength={255}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setDraft((current) => ({ ...current, name: value }));
                 }}
                 className="h-7 border-0 bg-transparent px-0 text-sm font-medium shadow-none focus-visible:ring-0"
               />
@@ -725,7 +451,7 @@ export function ChartSettingsSheet({
                     )}
                     onClick={() => {
                       if (!selected) {
-                        onChangeType(type);
+                        setDraft((current) => ({ ...current, type }));
                       }
                     }}
                   >
@@ -746,24 +472,11 @@ export function ChartSettingsSheet({
                 >
                   {groupMenu}
                 </SettingMenu>
-                <SettingMenu icon={ArrowDownUp} label={t('sortBy')} value={t(SORT_KEYS[sort])}>
-                  {sortMenu}
-                </SettingMenu>
+                {sortSetting}
               </Section>
 
               <Section title={t('yAxis')}>
-                <SettingMenu icon={Hash} label={t('whatToShow')} value={valueLabel}>
-                  {valueMenu}
-                </SettingMenu>
-                {valueProperty ? (
-                  <SettingMenu
-                    icon={Sigma}
-                    label={t('aggregation')}
-                    value={t(AGGREGATION_KEYS[aggregation])}
-                  >
-                    {aggregationMenu}
-                  </SettingMenu>
-                ) : null}
+                {valueSettings}
                 <SettingMenu
                   icon={Rows3}
                   label={t('groupBy')}
@@ -830,45 +543,21 @@ export function ChartSettingsSheet({
                 </SettingMenu>
               </Section>
             </>
-          ) : chartType === 'chart_donut' ? (
-            <Section title={t('data')}>
-              <SettingMenu
-                icon={Rows3}
-                label={t('groupBy')}
-                value={groupProperty?.name ?? t('none')}
-              >
-                {groupMenu}
-              </SettingMenu>
-              <SettingMenu icon={ArrowDownUp} label={t('sortBy')} value={t(SORT_KEYS[sort])}>
-                {sortMenu}
-              </SettingMenu>
-              <SettingMenu icon={Hash} label={t('whatToShow')} value={valueLabel}>
-                {valueMenu}
-              </SettingMenu>
-              {valueProperty ? (
-                <SettingMenu
-                  icon={Sigma}
-                  label={t('aggregation')}
-                  value={t(AGGREGATION_KEYS[aggregation])}
-                >
-                  {aggregationMenu}
-                </SettingMenu>
-              ) : null}
-            </Section>
           ) : (
             <Section title={t('data')}>
-              <SettingMenu icon={Hash} label={t('whatToShow')} value={valueLabel}>
-                {valueMenu}
-              </SettingMenu>
-              {valueProperty ? (
-                <SettingMenu
-                  icon={Sigma}
-                  label={t('aggregation')}
-                  value={t(AGGREGATION_KEYS[aggregation])}
-                >
-                  {aggregationMenu}
-                </SettingMenu>
+              {chartType === 'chart_donut' ? (
+                <>
+                  <SettingMenu
+                    icon={Rows3}
+                    label={t('groupBy')}
+                    value={groupProperty?.name ?? t('none')}
+                  >
+                    {groupMenu}
+                  </SettingMenu>
+                  {sortSetting}
+                </>
               ) : null}
+              {valueSettings}
             </Section>
           )}
 
@@ -876,13 +565,14 @@ export function ChartSettingsSheet({
             <SettingRow icon={Database} label={t('source')} value={databaseTitle} />
             <button
               type="button"
+              aria-expanded={filterOpen}
               className="hover:bg-muted/60 flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors"
               onClick={() => setFilterOpen((current) => !current)}
             >
               <ListFilter className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1 text-left">{t('filter')}</span>
               <span className="text-muted-foreground text-xs">
-                {!view.filter ? t('noFilters') : single ? t('oneFilter') : t('filtersActive')}
+                {!filter ? t('noFilters') : single ? t('oneFilter') : t('filtersActive')}
               </span>
               <ChevronRight
                 className={cn(
@@ -895,9 +585,9 @@ export function ChartSettingsSheet({
             {filterOpen ? (
               <FilterEditor
                 filter={single}
-                hasCompoundFilter={Boolean(view.filter && !single)}
+                hasCompoundFilter={Boolean(filter && !single)}
                 properties={properties}
-                onUpdate={(next) => onUpdateView({ filter: next })}
+                onUpdate={(next) => setDraft((current) => ({ ...current, filter: next }))}
               />
             ) : null}
           </Section>
@@ -915,6 +605,16 @@ export function ChartSettingsSheet({
               {copied ? t('copied') : t('copyLink')}
             </Button>
           </div>
+        </fieldset>
+        <div className="flex flex-col gap-2 border-t pt-3">
+          {saveFailed ? (
+            <p role="alert" className="text-destructive text-sm">
+              {t('saveFailed')}
+            </p>
+          ) : null}
+          <Button type="button" disabled={!canSave} onClick={() => void save()}>
+            {saving ? t('savingSettings') : t('saveSettings')}
+          </Button>
         </div>
       </SheetContent>
     </Sheet>

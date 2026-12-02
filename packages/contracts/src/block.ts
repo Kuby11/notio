@@ -540,8 +540,9 @@ export const UpdateBlockInputSchema = z
   .strictObject({
     content: BlockContentSchema.optional(),
     type: BlockTypeSchema.optional(),
+    expectedUpdatedAt: IsoDateTimeSchema.optional(),
   })
-  .refine((value) => Object.keys(value).length > 0, {
+  .refine(({ content, type }) => content !== undefined || type !== undefined, {
     message: 'At least one editable field is required',
   });
 export type UpdateBlockInput = z.infer<typeof UpdateBlockInputSchema>;
@@ -549,6 +550,7 @@ export type UpdateBlockInput = z.infer<typeof UpdateBlockInputSchema>;
 /** Block move: new parent (same page) and the neighbour above. */
 export const MoveBlockInputSchema = z.strictObject({
   afterBlockId: IdSchema.optional(),
+  expectedUpdatedAt: IsoDateTimeSchema.optional(),
 });
 export type MoveBlockInput = z.infer<typeof MoveBlockInputSchema>;
 

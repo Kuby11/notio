@@ -9,7 +9,7 @@ import { formatDate } from '@/core/preferences/preferences';
 import { usePreferences } from '@/core/preferences/preferences.store';
 import { Dialog, DialogContent, DialogTitle } from '@/shared/ui/dialog';
 import type { Page } from '@notio/contracts';
-import { usePages } from '../../hooks/use-pages';
+import { useSearchPages } from '../../hooks/use-search-pages';
 import { editedAgo } from '../../utils/time-ago';
 
 interface SearchDialogProps {
@@ -48,9 +48,8 @@ const SEARCH_DEBOUNCE_MS = 200;
  * Workspace page search modal.
  *
  * Opened by submitting the sidebar search input: the submitted text is seeded
- * as `initialQuery`, and the user can keep editing it inside the modal. The
- * data comes from the module facade (`usePages` with `scope: 'search'`); the
- * component only maps results to rows and navigates on click.
+ * as `initialQuery`, and the user can keep editing it inside the modal.
+ * The component maps the search results to rows and navigates on click.
  */
 export function SearchDialog({ workspaceId, open, initialQuery, onOpenChange }: SearchDialogProps) {
   const t = useTranslations('search');
@@ -78,7 +77,7 @@ export function SearchDialog({ workspaceId, open, initialQuery, onOpenChange }: 
   }, [text]);
 
   const query = debounced.trim();
-  const { search } = usePages(workspaceId, null, 'search', { q: query, enabled: open });
+  const search = useSearchPages(workspaceId, query, open);
   const results = search.data ?? [];
 
   function openPage(page: Page): void {

@@ -3,11 +3,14 @@
 import { PanelLeftOpen } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { cn } from 'cn';
+import type { Ref } from 'react';
 import { Button } from '@/shared/ui/button';
 import { SIDEBAR_ID, useSidebarStore } from '../stores/sidebar.store';
 
 interface SidebarOpenButtonProps {
   className?: string;
+  buttonRef?: Ref<HTMLButtonElement>;
+  onOpen?: () => void;
 }
 
 /**
@@ -19,7 +22,7 @@ interface SidebarOpenButtonProps {
  * it — including the ones without a topbar. The button renders only while the
  * panel is collapsed and fades in, so the expanded layout stays unchanged.
  */
-export function SidebarOpenButton({ className }: SidebarOpenButtonProps) {
+export function SidebarOpenButton({ className, buttonRef, onOpen }: SidebarOpenButtonProps) {
   const t = useTranslations('sidebar');
   const collapsed = useSidebarStore((state) => state.collapsed);
   const open = useSidebarStore((state) => state.open);
@@ -30,9 +33,13 @@ export function SidebarOpenButton({ className }: SidebarOpenButtonProps) {
 
   return (
     <Button
+      ref={buttonRef}
       variant="ghost"
       size="icon-sm"
-      onClick={open}
+      onClick={() => {
+        onOpen?.();
+        open();
+      }}
       aria-label={t('openSidebar')}
       aria-controls={SIDEBAR_ID}
       aria-expanded={false}

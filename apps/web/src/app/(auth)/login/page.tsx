@@ -17,11 +17,11 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string | string[] }>;
+  searchParams: Promise<{ error?: string | string[]; next?: string | string[] }>;
 }) {
-  const { error } = await searchParams;
+  const { error, next } = await searchParams;
 
-  return <LoginForm providerError={firstValue(error)} />;
+  return <LoginForm providerError={firstValue(error)} returnTo={firstValue(next)} />;
 }
 
 /** A repeated query parameter arrives as an array: the first value wins. */

@@ -128,7 +128,7 @@ export function RegisterForm({ providerError = null }: RegisterFormProps) {
       <OAuthButtons
         mode="sign-up"
         pending={signInWithProvider.isPending}
-        onSelect={(provider) => signInWithProvider.mutate(provider)}
+        onSelect={(provider) => signInWithProvider.mutate({ provider })}
       />
 
       {providerError !== null ? (

@@ -1,104 +1,84 @@
+import type { WorkspaceRole } from '@notio/contracts';
+import { createGatewayClient } from '../../../shared/api/gateway-client';
+import type { TokenProvider } from '../../../shared/types';
+import {
+  InvitationResponseSchema,
+  MemberListResponseSchema,
+  MemberResponseSchema,
+  WorkspaceListResponseSchema,
+  WorkspaceResponseSchema,
+} from '../types/dto';
 import type { WorkspaceGateway } from '../types/ports';
-import type {
-  Workspace,
-  Member,
-  Invitation,
-  WorkspaceRole,
-  WorkspaceListItem,
-} from '@notio/contracts';
-import { HttpError, type TokenProvider } from '../../../shared/types';
-import { env } from '../../../shared/configs/env';
 
 export function createWorkspaceRepositoryApi(accessToken: TokenProvider): WorkspaceGateway {
-  const baseUrl = env.NEXT_PUBLIC_GATEWAY_URL;
-
-  async function authHeaders(): Promise<Record<string, string>> {
-    const token = await accessToken.execute();
-
-    if (token === null) {
-      throw new HttpError(401, 'Authorization required');
-    }
-
-    return { authorization: `Bearer ${token}` };
-  }
-
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const headers = await authHeaders();
-    const response = await fetch(`${baseUrl}${path}`, {
-      ...init,
-      headers: { 'content-type': 'application/json', ...headers, ...init?.headers },
-    });
-
-    if (!response.ok) {
-      throw new HttpError(response.status, `Request failed: HTTP ${response.status}`);
-    }
-
-    return (await response.json()) as T;
-  }
+  const { json, empty } = createGatewayClient(accessToken);
 
   return {
     async list() {
-      const data = await request<{ items: WorkspaceListItem[] }>('/api/workspaces');
-
+      const data = await json('/api/workspaces', WorkspaceListResponseSchema.parse);
       return data.items;
     },
 
-    async create(name: string) {
-      return request<Workspace>('/api/workspaces', {
+    create(name: string) {
+      return json('/api/workspaces', WorkspaceResponseSchema.parse, {
         method: 'POST',
         body: JSON.stringify({ name }),
       });
     },
 
-    async rename(workspaceId: string, name: string) {
-      return request<Workspace>(`/api/workspaces/${workspaceId}`, {
+    rename(workspaceId: string, name: string) {
+      return json(`/api/workspaces/${workspaceId}`, WorkspaceResponseSchema.parse, {
         method: 'PATCH',
         body: JSON.stringify({ name }),
       });
     },
 
-    async archive(workspaceId: string) {
-      return request<Workspace>(`/api/workspaces/${workspaceId}`, { method: 'DELETE' });
+    archive(workspaceId: string) {
+      return json(`/api/workspaces/${workspaceId}`, WorkspaceResponseSchema.parse, {
+        method: 'DELETE',
+      });
     },
 
-    async restore(workspaceId: string) {
-      return request<Workspace>(`/api/workspaces/${workspaceId}/restore`, { method: 'POST' });
+    restore(workspaceId: string) {
+      return json(`/api/workspaces/${workspaceId}/restore`, WorkspaceResponseSchema.parse, {
+        method: 'POST',
+      });
     },
 
     async listMembers(workspaceId: string) {
-      const data = await request<{ items: Member[] }>(`/api/workspaces/${workspaceId}/members`);
-
+      const data = await json(
+        `/api/workspaces/${workspaceId}/members`,
+        MemberListResponseSchema.parse,
+      );
       return data.items;
     },
 
-    async changeRole(workspaceId: string, userId: string, role: WorkspaceRole) {
-      return request<Member>(`/api/workspaces/${workspaceId}/members/${userId}`, {
+    changeRole(workspaceId: string, userId: string, role: WorkspaceRole) {
+      return json(`/api/workspaces/${workspaceId}/members/${userId}`, MemberResponseSchema.parse, {
         method: 'PATCH',
         body: JSON.stringify({ role }),
       });
     },
 
-    async removeMember(workspaceId: string, userId: string) {
-      await request<unknown>(`/api/workspaces/${workspaceId}/members/${userId}`, {
-        method: 'DELETE',
-      });
+    removeMember(workspaceId: string, userId: string) {
+      return empty(`/api/workspaces/${workspaceId}/members/${userId}`, { method: 'DELETE' });
     },
 
-    async createInvitation(workspaceId: string, role: 'editor' | 'viewer') {
-      return request<Invitation>(`/api/workspaces/${workspaceId}/invitations`, {
+    createInvitation(workspaceId: string, role: 'editor' | 'viewer') {
+      return json(`/api/workspaces/${workspaceId}/invitations`, InvitationResponseSchema.parse, {
         method: 'POST',
         body: JSON.stringify({ role }),
       });
     },
 
-    async revokeInvitation(workspaceId: string, token: string) {
-      await request<unknown>(`/api/workspaces/${workspaceId}/invitations/${token}`, {
+    revokeInvitation(workspaceId: string, token: string) {
+      return empty(`/api/workspaces/${workspaceId}/invitations/${encodeURIComponent(token)}`, {
         method: 'DELETE',
       });
     },
 
-    async acceptInvitation(token: string) {
-      return request<Member>('/api/invitations/accept', {
+    acceptInvitation(token: string) {
+      return json('/api/invitations/accept', MemberResponseSchema.parse, {
         method: 'POST',
         body: JSON.stringify({ token }),
       });

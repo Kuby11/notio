@@ -18,7 +18,8 @@ export interface PageRepository {
     workspaceId: string,
     parentId: string | null,
     includeTrashed: boolean,
-  ): Promise<Page[]>;
+    cursor?: string,
+  ): Promise<PageListResultResponse>;
   listFavorites(workspaceId: string): Promise<Page[]>;
   listTrashed(workspaceId: string): Promise<Page[]>;
   /** Every page of the workspace in one flat list (the library view nests it). */
@@ -32,11 +33,7 @@ export interface PageRepository {
 }
 
 /** Input form for creating a page: minimum fields for the UI. */
-export type CreatePageFormInput = {
-  workspaceId: string;
-  parentId?: string | null;
-  title?: string;
-  icon?: string;
-};
+export type CreatePageFormInput = Pick<CreatePageInput, 'workspaceId' | 'icon' | 'document'> &
+  Partial<Pick<CreatePageInput, 'parentId' | 'title'>>;
 
 export type { Page, PageListQuery, PageListResultResponse };

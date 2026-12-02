@@ -11,6 +11,7 @@ import { Label } from '@/shared/ui/label';
 import { MIN_PASSWORD_LENGTH } from '../../utils/credentials';
 import { authErrorCode } from '../../utils/error-mapper';
 import { oauthErrorKey } from '../../utils/oauth-error';
+import { loginDestination } from '../../utils/login-destination';
 import { useAuth } from '../../hooks/use-auth';
 import { OAuthButtons } from '../private/oauth-buttons';
 
@@ -28,12 +29,14 @@ interface LoginFormProps {
    * explain what happened.
    */
   providerError?: string | null;
+  returnTo?: string | null;
 }
 
-export function LoginForm({ providerError = null }: LoginFormProps) {
+export function LoginForm({ providerError = null, returnTo = null }: LoginFormProps) {
   const t = useTranslations('auth');
   const router = useRouter();
   const { signIn, signInWithProvider } = useAuth();
+  const destination = loginDestination(returnTo);
   const {
     register,
     handleSubmit,
@@ -49,7 +52,7 @@ export function LoginForm({ providerError = null }: LoginFormProps) {
         email: values.email.trim().toLowerCase(),
         password: values.password,
       });
-      router.push('/');
+      router.push(destination);
     } catch {}
   });
 
@@ -100,7 +103,7 @@ export function LoginForm({ providerError = null }: LoginFormProps) {
       <OAuthButtons
         mode="sign-in"
         pending={signInWithProvider.isPending}
-        onSelect={(provider) => signInWithProvider.mutate(provider)}
+        onSelect={(provider) => signInWithProvider.mutate({ provider, callbackUrl: destination })}
       />
 
       {providerError !== null ? (

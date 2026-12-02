@@ -21,7 +21,7 @@ function isPublicPath(pathname: string): boolean {
 }
 
 export function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
 
   if (isPublicPath(pathname)) {
     return NextResponse.next();
@@ -31,7 +31,7 @@ export function proxy(request: NextRequest) {
 
   if (!hasSession) {
     const loginUrl = new URL('/login', request.url);
-    loginUrl.searchParams.set('next', pathname);
+    loginUrl.searchParams.set('next', `${pathname}${search}`);
 
     return NextResponse.redirect(loginUrl);
   }

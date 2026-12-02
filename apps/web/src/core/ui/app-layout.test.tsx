@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gatewayStub, renderWithProviders } from '../../../test/auth-fixture';
 import { useSidebarStore } from '../stores/sidebar.store';
 import { AppLayout } from './app-layout';
 
 const routerPush = vi.hoisted(() => vi.fn<(href: string) => void>());
+const route = vi.hoisted(() => ({ pathname: '/' }));
 
 // The sidebar profile uses useRouter and the page tree reads the current path.
 vi.mock('next/navigation', () => ({
@@ -18,10 +20,28 @@ vi.mock('next/navigation', () => ({
     refresh: vi.fn<() => void>(),
     prefetch: vi.fn<(href: string) => void>(),
   }),
-  usePathname: () => '/',
+  usePathname: () => route.pathname,
 }));
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
+
+function WorkspaceNavigation() {
+  const [page, setPage] = useState('first');
+
+  return (
+    <AppLayout workspaceId={WORKSPACE_ID}>
+      <button
+        type="button"
+        onClick={() => {
+          route.pathname = `/workspaces/${WORKSPACE_ID}/second`;
+          setPage('second');
+        }}
+      >
+        {page}
+      </button>
+    </AppLayout>
+  );
+}
 
 /** The shell fetches the workspace list and the tree: empty collections are enough. */
 function stubFetch() {
@@ -44,6 +64,7 @@ function stubFetch() {
 beforeEach(() => {
   stubFetch();
   useSidebarStore.setState({ collapsed: false });
+  route.pathname = '/';
 });
 
 afterEach(() => {
@@ -82,5 +103,28 @@ describe('AppLayout', () => {
     await user.click(open);
 
     expect(useSidebarStore.getState().collapsed).toBe(false);
+    const close = screen.getByRole('button', { name: 'Close sidebar' });
+    expect(close).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Open sidebar' })).toHaveFocus();
+  });
+
+  it('retains the sidebar while resetting content scroll between pages', async () => {
+    const user = userEvent.setup();
+
+    renderWithProviders(<WorkspaceNavigation />, gatewayStub());
+
+    const sidebar = screen.getByRole('searchbox', { name: 'Search…' });
+    const content = screen.getByRole('main');
+    await user.type(sidebar, 'Roadmap');
+    content.scrollTop = 420;
+
+    await user.click(screen.getByRole('button', { name: 'first' }));
+
+    expect(screen.getByRole('button', { name: 'second' })).toBeVisible();
+    expect(screen.getByRole('searchbox', { name: 'Search…' })).toBe(sidebar);
+    expect(sidebar).toHaveValue('Roadmap');
+    expect(content.scrollTop).toBe(0);
   });
 });

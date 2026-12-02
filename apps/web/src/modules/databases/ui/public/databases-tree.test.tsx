@@ -63,7 +63,7 @@ describe('DatabasesTree', () => {
 
     const link = await screen.findByRole('link', { name: /Nested database/ });
 
-    expect(link.closest('li')).toHaveStyle({ paddingLeft: '12px' });
+    expect(link.parentElement).toHaveStyle({ paddingInlineStart: '12px' });
   });
 
   it('expands database views like child pages', async () => {

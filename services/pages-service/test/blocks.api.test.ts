@@ -146,6 +146,43 @@ describe('page blocks', () => {
     expect(body.items).toHaveLength(0);
   });
 
+  it('accepts only one write against a block revision and rejects stale moves and deletes', async () => {
+    const page = await createPage(crypto.randomUUID());
+    const headers = { 'content-type': 'application/json', [INTERNAL_HEADERS.ACTOR_ID]: ACTOR };
+    const created = await send('/blocks', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ pageId: page.id, content: { type: 'paragraph', content: 'Draft' } }),
+    });
+    const block = (await created.json()) as { id: string; updatedAt: string };
+    const path = `/blocks/${block.id}`;
+    const expectedUpdatedAt = block.updatedAt;
+
+    const edits = await Promise.all(
+      ['First edit', 'Second edit'].map((content) =>
+        send(path, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ content: { type: 'paragraph', content }, expectedUpdatedAt }),
+        }),
+      ),
+    );
+    expect(edits.map((response) => response.status).toSorted()).toEqual([200, 409]);
+    const saved = (await edits.find((response) => response.ok)!.json()) as { updatedAt: string };
+    expect(saved.updatedAt).not.toBe(expectedUpdatedAt);
+
+    const moved = await send(`${path}/move`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ expectedUpdatedAt }),
+    });
+    const deleted = await send(`${path}?${new URLSearchParams({ expectedUpdatedAt })}`, {
+      method: 'DELETE',
+    });
+    expect(moved.status).toBe(409);
+    expect(deleted.status).toBe(409);
+  });
+
   it('responds 404 for a nonexistent block', async () => {
     const response = await send(`/blocks/00000000-0000-4000-8000-000000000099`, {
       method: 'PATCH',

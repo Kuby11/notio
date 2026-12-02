@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContainer } from '../../../core/container';
+import { clearDebouncedSaves } from '../../../shared/hooks/use-debounced-save';
 import { assertSignInCredentials, assertSignUpInput } from '../utils/credentials';
 import type { Credentials, SignUpInput } from '../utils/credentials';
 import type { AuthSession } from '../types/ports';
@@ -31,7 +32,8 @@ export function useAuth() {
   });
 
   const signInWithProvider = useMutation({
-    mutationFn: (provider: 'google' | 'github') => auth.gateway.signInWithProvider(provider),
+    mutationFn: (input: { provider: 'google' | 'github'; callbackUrl?: string }) =>
+      auth.gateway.signInWithProvider(input.provider, input.callbackUrl),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: authKeys.session() });
     },
@@ -71,6 +73,7 @@ export function useAuth() {
     mutationFn: () => auth.gateway.deleteAccount(),
     onSuccess: () => {
       auth.accessToken.clear();
+      clearDebouncedSaves(queryClient);
       queryClient.clear();
     },
   });
@@ -86,6 +89,7 @@ export function useAuth() {
     mutationFn: () => auth.gateway.signOut(),
     onSuccess: async () => {
       auth.accessToken.clear();
+      clearDebouncedSaves(queryClient);
       queryClient.clear();
     },
   });

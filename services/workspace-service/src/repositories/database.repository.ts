@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import {
   DatabaseRowSchema,
   DatabaseSchema,
@@ -130,10 +130,33 @@ export class DatabaseRepository {
   async updateRowById(
     id: string,
     changes: Partial<typeof databaseRows.$inferInsert>,
+    propertyPatch?: DatabaseRow['properties'],
   ): Promise<DatabaseRow | null> {
+    const patch = propertyPatch === undefined ? undefined : JSON.stringify(propertyPatch);
+    // Merge against the value in storage in the same statement as the write.
+    // Each cell is replaced as a whole, including structured dates and JSON null.
+    const properties =
+      patch === undefined
+        ? undefined
+        : sql`(
+      SELECT json_group_object(key, json(CASE type
+        WHEN 'text' THEN json_quote(value)
+        WHEN 'true' THEN 'true'
+        WHEN 'false' THEN 'false'
+        WHEN 'null' THEN 'null'
+        ELSE value
+      END))
+      FROM (
+        SELECT key, value, type FROM json_each(${databaseRows.properties})
+        WHERE key NOT IN (SELECT key FROM json_each(${patch}))
+        UNION ALL
+        SELECT key, value, type FROM json_each(${patch})
+      )
+    )`;
+
     const [row] = await this.db
       .update(databaseRows)
-      .set(changes)
+      .set(properties === undefined ? changes : { ...changes, properties })
       .where(eq(databaseRows.id, id))
       .returning();
 
