@@ -235,17 +235,15 @@ describe('sign-up and sign-in', () => {
     expect(signInResponse.status).toBe(200);
 
     const cookie = cookieFrom(signInResponse);
-    expect(cookie).toContain('notio.session_token');
+    const sessionCookiePrefix = '__Secure-notio.session_token=';
+    const sessionCookie = cookie.split('; ').find((entry) => entry.startsWith(sessionCookiePrefix));
 
     // Sessions belong to D1 only: the row exists there and KV holds no copy.
-    const sessionCookie = cookie
-      .split('; ')
-      .find((entry) => entry.startsWith('notio.session_token='));
-    const token = (sessionCookie ?? '').slice('notio.session_token='.length).split('.')[0] ?? '';
+    const token = sessionCookie?.slice(sessionCookiePrefix.length).split('.')[0] ?? '';
+    expect(token).not.toBe('');
     const stored = await env.DB.prepare('SELECT token FROM session WHERE token = ?')
       .bind(token)
       .first<{ token: string }>();
-    expect(token).not.toBe('');
     expect(stored?.token).toBe(token);
     await expect(env.RATE_LIMIT.get(`auth:${token}`)).resolves.toBeNull();
 
@@ -255,7 +253,9 @@ describe('sign-up and sign-in', () => {
 
     const signOut = await call(app, `${AUTH_BASE_PATH}/sign-out`, { method: 'POST', cookie });
     expect(signOut.status).toBe(200);
-    expect(signOut.headers.getSetCookie().join(';')).toContain('notio.session_token=;');
+    expect(
+      signOut.headers.getSetCookie().some((value) => value.startsWith(`${sessionCookiePrefix};`)),
+    ).toBe(true);
 
     // After sign-out there is no session: Better Auth answers 200 with null or 401.
     const afterSignOut = await call(app, `${AUTH_BASE_PATH}/get-session`, { cookie });

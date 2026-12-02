@@ -10,6 +10,8 @@ export default defineConfig({
       wrangler: { configPath: './wrangler.jsonc' },
       miniflare: {
         bindings: {
+          // Exercise the same secure session cookie locally and in CI.
+          ENVIRONMENT: 'production',
           BETTER_AUTH_SECRET: 'test-secret-value-for-auth-service-only',
           BETTER_AUTH_URL: 'http://localhost:8787',
           // Rate limits are not checked in tests: KV counters survive between tests.

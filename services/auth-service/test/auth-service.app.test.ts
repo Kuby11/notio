@@ -183,18 +183,21 @@ describe('KV rate limit storage', () => {
     await namespace.delete(`auth:rl:${session}`);
   });
 
-  it('treats an unparseable record as a fresh window instead of throwing', async () => {
-    const namespace = env.RATE_LIMIT;
-    const storage = createKvRateLimitStorage(namespace);
-    const key = '203.0.113.10|/sign-in/email';
+  it.each(['not-json', '{"count":2}'])(
+    'resets the rate limit window for an invalid record %s',
+    async (record) => {
+      const namespace = env.RATE_LIMIT;
+      const storage = createKvRateLimitStorage(namespace);
+      const key = '203.0.113.10|/sign-in/email';
 
-    await namespace.put(`auth:rl:${key}`, 'not-json');
+      await namespace.put(`auth:rl:${key}`, record);
 
-    await expect(storage.consume(key, { window: 60, max: 1 })).resolves.toEqual({
-      allowed: true,
-      retryAfter: null,
-    });
+      await expect(storage.consume(key, { window: 60, max: 1 })).resolves.toEqual({
+        allowed: true,
+        retryAfter: null,
+      });
 
-    await namespace.delete(`auth:rl:${key}`);
-  });
+      await namespace.delete(`auth:rl:${key}`);
+    },
+  );
 });

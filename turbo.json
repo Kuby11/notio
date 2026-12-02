@@ -8,7 +8,7 @@
       "outputs": [".next/**", "!.next/cache/**", "dist/**", ".vinext/**", ".cloudflare/**"]
     },
     "cf-typegen": {
-      "outputs": ["worker-configuration.d.ts"]
+      "outputs": ["worker-configuration.d.ts", ".cloudflare/types/index.d.ts"]
     },
     "typecheck": {
       "dependsOn": ["cf-typegen"],

@@ -9,6 +9,7 @@
     "build": "vite build",
     "start": "vite preview --port 3000",
     "deploy": "vinext-cloudflare deploy",
+    "cf-typegen": "cf workers types",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"

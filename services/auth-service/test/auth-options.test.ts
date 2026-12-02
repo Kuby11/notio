@@ -182,6 +182,48 @@ describe('buildAuthOptions', () => {
     // The gateway has no UI: its /api/auth/error is a dead end with no way back.
     expect(options.onAPIError?.errorURL).toBe('http://localhost:3000/login');
   });
+
+  it.each([
+    ['an Error', new Error('Mail provider unavailable')],
+    ['a string', 'Mail provider rejected the request'],
+  ] as const)(
+    'logs and rethrows a verification email failure returned as %s',
+    async (_, failure) => {
+      const messages: string[] = [];
+      const options = buildAuthOptions(
+        env,
+        deps({
+          log: (message) => messages.push(message),
+          mailSender: { send: () => Promise.reject(failure) },
+        }),
+      );
+      const now = new Date();
+      const user = {
+        id: 'test-user',
+        name: 'Anya',
+        email: 'verify@notio.test',
+        emailVerified: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await expect(
+        options.emailVerification?.sendVerificationEmail?.({
+          user,
+          url: 'http://localhost:8787/api/auth/verify-email?token=example',
+          token: 'example',
+        }),
+      ).rejects.toBe(failure);
+
+      expect(messages.map((message) => JSON.parse(message) as unknown)).toEqual([
+        expect.objectContaining({
+          level: 'error',
+          event: 'mail_send_failed',
+          reason: failure instanceof Error ? failure.message : failure,
+        }),
+      ]);
+    },
+  );
 });
 
 describe('createAuth', () => {
